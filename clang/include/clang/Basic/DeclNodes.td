@@ -39,6 +39,7 @@ def Named : DeclNode<Decl, "named declarations", 1>;
     def EnumConstant : DeclNode<Value, "enumerators">;
     def UnresolvedUsingValue : DeclNode<Value>;
     def IndirectField : DeclNode<Value>;
+    def FieldPack : DeclNode<Value>;
     def Binding : DeclNode<Value>;
     def OMPDeclareReduction : DeclNode<Value>, DeclContext;
     def OMPDeclareMapper : DeclNode<Value>, DeclContext;

@@ -2480,6 +2480,15 @@ void TextNodeDumper::VisitIndirectFieldDecl(const IndirectFieldDecl *D) {
     dumpDeclRef(Child);
 }
 
+void TextNodeDumper::VisitFieldPackDecl(const FieldPackDecl *D) {
+  dumpName(D);
+  dumpType(D->getType());
+
+  // The expansions are members of the enclosing class, dumped along with it.
+  for (const auto *Expansion : D->expansions())
+    dumpDeclRef(Expansion);
+}
+
 void TextNodeDumper::VisitFunctionDecl(const FunctionDecl *D) {
   dumpName(D);
   dumpType(D->getType());

@@ -1781,6 +1781,8 @@ NamedDecl *PackIndexingExpr::getPackDecl() const {
   if (auto *D = dyn_cast<DeclRefExpr>(getPackIdExpression()); D) {
     return D->getDecl();
   }
+  if (auto *M = dyn_cast<MemberExpr>(getPackIdExpression()))
+    return M->getMemberDecl();
   assert(false && "invalid declaration kind in pack indexing expression");
   return nullptr;
 }

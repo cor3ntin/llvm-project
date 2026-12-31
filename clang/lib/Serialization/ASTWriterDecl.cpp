@@ -113,6 +113,7 @@ namespace clang {
     void VisitUnnamedGlobalConstantDecl(UnnamedGlobalConstantDecl *D);
     void VisitTemplateParamObjectDecl(TemplateParamObjectDecl *D);
     void VisitIndirectFieldDecl(IndirectFieldDecl *D);
+    void VisitFieldPackDecl(FieldPackDecl *D);
     void VisitVarDecl(VarDecl *D);
     void VisitImplicitParamDecl(ImplicitParamDecl *D);
     void VisitParmVarDecl(ParmVarDecl *D);
@@ -1279,6 +1280,15 @@ void ASTDeclWriter::VisitIndirectFieldDecl(IndirectFieldDecl *D) {
   for (const auto *P : D->chain())
     Record.AddDeclRef(P);
   Code = serialization::DECL_INDIRECTFIELD;
+}
+
+void ASTDeclWriter::VisitFieldPackDecl(FieldPackDecl *D) {
+  Record.push_back(D->NumExpansions);
+  VisitValueDecl(D);
+  Record.AddDeclRef(D->getInstantiatedFromMemberPack());
+  for (auto *E : D->expansions())
+    Record.AddDeclRef(E);
+  Code = serialization::DECL_FIELD_PACK;
 }
 
 void ASTDeclWriter::VisitVarDecl(VarDecl *D) {

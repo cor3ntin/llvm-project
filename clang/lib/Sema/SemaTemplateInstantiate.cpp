@@ -2003,7 +2003,15 @@ Decl *TemplateInstantiator::TransformDecl(SourceLocation Loc, Decl *D) {
         *SemaRef.CurrentInstantiationScope->findInstantiationOf(D));
   }
 
-  return SemaRef.FindInstantiatedDecl(Loc, cast<NamedDecl>(D), TemplateArgs);
+  NamedDecl *Inst =
+      SemaRef.FindInstantiatedDecl(Loc, cast<NamedDecl>(D), TemplateArgs);
+
+  // While substituting one element of a pack expansion, a member pack names
+  // the corresponding element.
+  if (auto *Pack = dyn_cast_if_present<FieldPackDecl>(Inst);
+      Pack && SemaRef.ArgPackSubstIndex)
+    return Pack->expansions()[*SemaRef.ArgPackSubstIndex];
+  return Inst;
 }
 
 bool TemplateInstantiator::instantiateMissingDeclsToScopeForConcepts(Decl *D) {
@@ -3877,6 +3885,10 @@ bool Sema::InstantiateClassImpl(
     if (NewMember) {
       if (FieldDecl *Field = dyn_cast<FieldDecl>(NewMember)) {
         Fields.push_back(Field);
+      } else if (auto *Pack = dyn_cast<FieldPackDecl>(NewMember)) {
+        for (ValueDecl *Elem : Pack->expansions())
+          if (auto *Field = dyn_cast<FieldDecl>(Elem))
+            Fields.push_back(Field);
       } else if (EnumDecl *Enum = dyn_cast<EnumDecl>(NewMember)) {
         // C++11 [temp.inst]p1: The implicit instantiation of a class template
         // specialization causes the implicit instantiation of the definitions
@@ -4128,6 +4140,22 @@ bool Sema::InstantiateInClassInitializer(
   // Instantiate the initializer.
   ActOnStartCXXInClassMemberInitializer();
   CXXThisScopeRAII ThisScope(*this, Instantiation->getParent(), Qualifiers());
+
+  // The initializer of a member pack is substituted for each of its elements;
+  // select the element being initialized.
+  std::optional<ArgPackSubstIndexRAII> SubstIndex;
+  if (Pattern->isPack()) {
+    for (NamedDecl *Found :
+         Instantiation->getParent()->lookup(Pattern->getDeclName())) {
+      auto *Pack = dyn_cast<FieldPackDecl>(Found);
+      if (!Pack)
+        continue;
+      const auto *It = llvm::find(Pack->expansions(), Instantiation);
+      if (It != Pack->expansions().end())
+        SubstIndex.emplace(
+            *this, static_cast<unsigned>(It - Pack->expansions().begin()));
+    }
+  }
 
   ExprResult NewInit = SubstInitializer(OldInit, TemplateArgs,
                                         /*CXXDirectInit=*/false);

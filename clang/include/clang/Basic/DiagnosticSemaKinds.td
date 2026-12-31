@@ -6351,6 +6351,10 @@ def err_pack_expansion_length_conflict_partial : Error<
   "length (at least %1 vs. %2) from outer parameter packs">;
 def err_pack_expansion_member_init : Error<
   "pack expansion for initialization of member %0">;
+def err_member_pack_init_not_expanded : Error<
+  "initializer for member pack %0 must be a pack expansion">;
+def err_member_pack_not_data_member : Error<
+  "only non-static data members can be member packs">;
 
 def err_function_parameter_pack_without_parameter_packs : Error<
   "type %0 of function parameter pack does not contain any unexpanded "

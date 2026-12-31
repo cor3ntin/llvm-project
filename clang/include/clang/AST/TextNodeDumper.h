@@ -367,6 +367,7 @@ public:
   void VisitRecordDecl(const RecordDecl *D);
   void VisitEnumConstantDecl(const EnumConstantDecl *D);
   void VisitIndirectFieldDecl(const IndirectFieldDecl *D);
+  void VisitFieldPackDecl(const FieldPackDecl *D);
   void VisitFunctionDecl(const FunctionDecl *D);
   void VisitCXXDeductionGuideDecl(const CXXDeductionGuideDecl *D);
   void VisitFieldDecl(const FieldDecl *D);

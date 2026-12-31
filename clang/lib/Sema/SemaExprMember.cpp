@@ -1090,6 +1090,18 @@ Sema::BuildMemberReferenceExpr(Expr *BaseExpr, QualType BaseExprType,
                                                     OpLoc);
   }
 
+  // An expanded member pack. Which of its elements this names is only known
+  // once the enclosing pack expansion is expanded.
+  if (auto *Pack = dyn_cast<FieldPackDecl>(MemberDecl)) {
+    if (ConvertBaseExprToGLValue())
+      return ExprError();
+    return BuildMemberExpr(BaseExpr, IsArrow, OpLoc,
+                           SS.getWithLocInContext(Context), TemplateKWLoc, Pack,
+                           FoundDecl, /*HadMultipleCandidates=*/false,
+                           MemberNameInfo, Context.DependentTy, VK_LValue,
+                           OK_Ordinary);
+  }
+
   // Static data member
   if (VarDecl *Var = dyn_cast<VarDecl>(MemberDecl)) {
     if (ConvertBaseExprToDiscardedValue())
@@ -1834,6 +1846,9 @@ Sema::BuildFieldReferenceExpr(Expr *BaseExpr, bool IsArrow,
 
   // Figure out the type of the member; see C99 6.5.2.3p3, C++ [expr.ref]
   QualType MemberType = Field->getType();
+  // A member pack is named with the type of its elements.
+  if (const auto *Expansion = dyn_cast<PackExpansionType>(MemberType))
+    MemberType = Expansion->getPattern();
   if (const ReferenceType *Ref = MemberType->getAs<ReferenceType>()) {
     MemberType = Ref->getPointeeType();
     VK = VK_LValue;

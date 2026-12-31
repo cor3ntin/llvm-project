@@ -373,6 +373,7 @@ public:
   void VisitUnnamedGlobalConstantDecl(UnnamedGlobalConstantDecl *D);
   void VisitTemplateParamObjectDecl(TemplateParamObjectDecl *D);
   void VisitIndirectFieldDecl(IndirectFieldDecl *FD);
+  void VisitFieldPackDecl(FieldPackDecl *D);
   RedeclarableResult VisitVarDeclImpl(VarDecl *D);
   void ReadVarDeclInit(VarDecl *VD);
   void VisitVarDecl(VarDecl *VD) { VisitVarDeclImpl(VD); }
@@ -1622,6 +1623,17 @@ void ASTDeclReader::VisitIndirectFieldDecl(IndirectFieldDecl *FD) {
     FD->Chaining[I] = readDeclAs<NamedDecl>();
 
   mergeMergeable(FD);
+}
+
+void ASTDeclReader::VisitFieldPackDecl(FieldPackDecl *D) {
+  VisitValueDecl(D);
+  D->InstantiatedFrom = readDeclAs<ValueDecl>();
+  auto **Expansions = D->getTrailingObjects();
+  for (unsigned I = 0; I != D->NumExpansions; ++I) {
+    Expansions[I] = readDeclAs<ValueDecl>();
+    // Identifier namespaces are not serialized for fields.
+    Expansions[I]->setHiddenFromNameLookup();
+  }
 }
 
 RedeclarableResult ASTDeclReader::VisitVarDeclImpl(VarDecl *VD) {
@@ -4290,6 +4302,9 @@ Decl *ASTReader::ReadDeclRecord(GlobalDeclID ID) {
     break;
   case DECL_INDIRECTFIELD:
     D = IndirectFieldDecl::CreateDeserialized(Context, ID);
+    break;
+  case DECL_FIELD_PACK:
+    D = FieldPackDecl::CreateDeserialized(Context, ID, Record.readInt());
     break;
   case DECL_VAR:
     D = VarDecl::CreateDeserialized(Context, ID);

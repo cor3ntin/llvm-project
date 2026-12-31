@@ -4291,8 +4291,10 @@ void Sema::ActOnFinishCXXInClassMemberInitializer(Decl *D,
   assert((FD && FD->getInClassInitStyle() != ICIS_NoInit) &&
          "must set init style when field is created");
 
+  // The packs in the initializer of a member pack are expanded with it.
   if (!InitExpr.isUsable() ||
-      DiagnoseUnexpandedParameterPack(InitExpr.get(), UPPC_Initializer)) {
+      (!FD->isPack() &&
+       DiagnoseUnexpandedParameterPack(InitExpr.get(), UPPC_Initializer))) {
     FD->setInvalidDecl();
     ExprResult RecoveryInit =
         CreateRecoveryExpr(InitLoc, InitLoc, {}, FD->getType());
@@ -4519,10 +4521,20 @@ Sema::BuildMemInitializer(Decl *ConstructorD,
   // Look for a member, first.
   if (ValueDecl *Member = tryLookupCtorInitMemberDecl(
           ClassDecl, SS, TemplateTypeTy, MemberOrBase)) {
-    if (EllipsisLoc.isValid())
+    // A member pack is initialized by a pack expansion, which expands it along
+    // with the packs of its initializer.
+    if (Member->isMemberPack()) {
+      if (EllipsisLoc.isInvalid()) {
+        Diag(IdLoc, diag::err_member_pack_init_not_expanded)
+            << MemberOrBase
+            << SourceRange(IdLoc, Init->getSourceRange().getEnd());
+        return true;
+      }
+    } else if (EllipsisLoc.isValid()) {
       Diag(EllipsisLoc, diag::err_pack_expansion_member_init)
           << MemberOrBase
           << SourceRange(IdLoc, Init->getSourceRange().getEnd());
+    }
 
     return BuildMemberInitializer(Member, Init, IdLoc);
   }
@@ -4698,7 +4710,9 @@ Sema::BuildMemberInitializer(ValueDecl *Member, Expr *Init,
   assert((DirectMember || IndirectMember) &&
          "Member must be a FieldDecl or IndirectFieldDecl");
 
-  if (DiagnoseUnexpandedParameterPack(Init, UPPC_Initializer))
+  // The packs in the initializer of a member pack are expanded with it.
+  if (!Member->isMemberPack() &&
+      DiagnoseUnexpandedParameterPack(Init, UPPC_Initializer))
     return true;
 
   if (Member->isInvalidDecl())

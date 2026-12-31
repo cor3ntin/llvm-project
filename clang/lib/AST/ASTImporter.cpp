@@ -528,6 +528,7 @@ namespace clang {
     ExpectedDecl VisitTypedefDecl(TypedefDecl *D);
     ExpectedDecl VisitTypeAliasDecl(TypeAliasDecl *D);
     ExpectedDecl VisitTypeAliasPackDecl(TypeAliasPackDecl *D);
+    ExpectedDecl VisitFieldPackDecl(FieldPackDecl *D);
     ExpectedDecl VisitTypeAliasTemplateDecl(TypeAliasTemplateDecl *D);
     ExpectedDecl VisitLabelDecl(LabelDecl *D);
     ExpectedDecl VisitEnumDecl(EnumDecl *D);
@@ -4349,6 +4350,9 @@ ExpectedDecl ASTNodeImporter::VisitFieldDecl(FieldDecl *D) {
   ToField->setAccess(D->getAccess());
   ToField->setLexicalDeclContext(LexicalDC);
   ToField->setImplicit(D->isImplicit());
+  // The elements of an expanded member pack are hidden from name lookup.
+  if (D->getIdentifierNamespace() == 0)
+    ToField->setHiddenFromNameLookup();
   if (ToCapturedVLAType)
     ToField->setCapturedVLAType(cast<VariableArrayType>(ToCapturedVLAType));
   LexicalDC->addDeclInternal(ToField);
@@ -4435,8 +4439,40 @@ ExpectedDecl ASTNodeImporter::VisitIndirectFieldDecl(IndirectFieldDecl *D) {
 
   ToIndirectField->setAccess(D->getAccess());
   ToIndirectField->setLexicalDeclContext(LexicalDC);
+  // The elements of an expanded member pack are hidden from name lookup.
+  if (D->getIdentifierNamespace() == 0)
+    ToIndirectField->setHiddenFromNameLookup();
   LexicalDC->addDeclInternal(ToIndirectField);
   return ToIndirectField;
+}
+
+ExpectedDecl ASTNodeImporter::VisitFieldPackDecl(FieldPackDecl *D) {
+  DeclContext *DC, *LexicalDC;
+  DeclarationName Name;
+  SourceLocation Loc;
+  NamedDecl *ToD = nullptr;
+  if (Error Err = ImportDeclParts(D, DC, LexicalDC, Name, ToD, Loc))
+    return std::move(Err);
+  if (ToD)
+    return ToD;
+
+  auto ToInstantiatedFromOrErr =
+      Importer.Import(D->getInstantiatedFromMemberPack());
+  if (!ToInstantiatedFromOrErr)
+    return ToInstantiatedFromOrErr.takeError();
+  SmallVector<ValueDecl *, 4> Expansions(D->expansions().size());
+  if (Error Err = ImportArrayChecked(D->expansions(), Expansions.begin()))
+    return std::move(Err);
+
+  FieldPackDecl *ToPack;
+  if (GetImportedOrCreateDecl(ToPack, D, Importer.getToContext(), DC,
+                              cast<ValueDecl>(*ToInstantiatedFromOrErr),
+                              Expansions))
+    return ToPack;
+
+  ToPack->setAccess(D->getAccess());
+  addDeclToContexts(D, ToPack);
+  return ToPack;
 }
 
 /// Used as return type of getFriendCountAndPosition.

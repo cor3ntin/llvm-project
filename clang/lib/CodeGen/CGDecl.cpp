@@ -71,6 +71,7 @@ void CodeGenFunction::EmitDecl(const Decl &D, bool EvaluateConditionDecl) {
   case Decl::Field:
   case Decl::MSProperty:
   case Decl::IndirectField:
+  case Decl::FieldPack:
   case Decl::ObjCIvar:
   case Decl::ObjCAtDefsField:
   case Decl::ParmVar:

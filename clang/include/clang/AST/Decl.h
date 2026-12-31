@@ -744,6 +744,11 @@ public:
   /// init-capture pack, or structured binding pack
   bool isParameterPack() const;
 
+  /// Determine whether this names a member pack: a non-static data member
+  /// declared with an ellipsis (or its injection from an anonymous union),
+  /// or the \c FieldPackDecl such a member was expanded into.
+  bool isMemberPack() const;
+
   // Implement isa/cast/dyncast/etc.
   static bool classof(const Decl *D) { return classofKind(D->getKind()); }
   static bool classofKind(Kind K) { return K >= firstValue && K <= lastValue; }
@@ -3397,6 +3402,10 @@ public:
   /// Determines whether this field is a bitfield.
   bool isBitField() const { return BitField; }
 
+  /// Determines whether this field is a member pack, `T... name;`, whose type
+  /// is a pack expansion.
+  bool isPack() const;
+
   /// Determines whether this is an unnamed bitfield.
   bool isUnnamedBitField() const { return isBitField() && !getDeclName(); }
 
@@ -3636,12 +3645,88 @@ public:
     return dyn_cast<VarDecl>(chain().front());
   }
 
+  /// Determines whether this injects a member pack declared in an anonymous
+  /// union or struct.
+  bool isPack() const;
+
   IndirectFieldDecl *getCanonicalDecl() override { return getFirstDecl(); }
   const IndirectFieldDecl *getCanonicalDecl() const { return getFirstDecl(); }
 
   // Implement isa/cast/dyncast/etc.
   static bool classof(const Decl *D) { return classofKind(D->getKind()); }
   static bool classofKind(Kind K) { return K == IndirectField; }
+};
+
+/// Represents a member pack that has been expanded into a known number of
+/// non-static data members.
+///
+/// When the class template enclosing a member pack is instantiated, the type
+/// of the member is substituted once per element of the packs it expands, and
+/// each substitution declares a non-static data member. Those members are
+/// laid out like any other, but name lookup does not find them; it finds this
+/// declaration, which collects them:
+///
+/// \code
+///   template <typename... T>
+///   struct S {
+///     T... elems;        // FieldDecl, isPack()
+///   };
+///   // S<int, char>::elems is a FieldPackDecl holding the FieldDecls
+///   // `int elems;` and `char elems;`.
+/// \endcode
+///
+/// The elements of a member pack declared in an anonymous union are injected
+/// into the enclosing class as \c IndirectFieldDecl, which are collected in a
+/// \c FieldPackDecl of their own.
+class FieldPackDecl final
+    : public ValueDecl,
+      private llvm::TrailingObjects<FieldPackDecl, ValueDecl *> {
+  /// The member pack this was instantiated from. This is either the
+  /// \c FieldDecl or \c IndirectFieldDecl written in the template, or, for a
+  /// nested instantiation, another \c FieldPackDecl.
+  ValueDecl *InstantiatedFrom;
+
+  unsigned NumExpansions;
+
+  FieldPackDecl(DeclContext *DC, ValueDecl *InstantiatedFrom,
+                ArrayRef<ValueDecl *> Expansions)
+      : ValueDecl(FieldPack, DC,
+                  InstantiatedFrom ? InstantiatedFrom->getLocation()
+                                   : SourceLocation(),
+                  InstantiatedFrom ? InstantiatedFrom->getDeclName()
+                                   : DeclarationName(),
+                  InstantiatedFrom ? InstantiatedFrom->getType() : QualType()),
+        InstantiatedFrom(InstantiatedFrom), NumExpansions(Expansions.size()) {
+    llvm::uninitialized_copy(Expansions, getTrailingObjects());
+  }
+
+  void anchor() override;
+
+public:
+  friend class ASTDeclReader;
+  friend class ASTDeclWriter;
+  friend TrailingObjects;
+
+  static FieldPackDecl *Create(ASTContext &C, DeclContext *DC,
+                               ValueDecl *InstantiatedFrom,
+                               ArrayRef<ValueDecl *> Expansions);
+  static FieldPackDecl *CreateDeserialized(ASTContext &C, GlobalDeclID ID,
+                                           unsigned NumExpansions);
+
+  ValueDecl *getInstantiatedFromMemberPack() const { return InstantiatedFrom; }
+
+  /// The \c FieldDecl, or \c IndirectFieldDecl, declaring each element.
+  ArrayRef<ValueDecl *> expansions() const {
+    return getTrailingObjects(NumExpansions);
+  }
+
+  SourceRange getSourceRange() const override LLVM_READONLY {
+    return InstantiatedFrom->getSourceRange();
+  }
+
+  // Implement isa/cast/dyncast/etc.
+  static bool classof(const Decl *D) { return classofKind(D->getKind()); }
+  static bool classofKind(Kind K) { return K == FieldPack; }
 };
 
 /// Represents a declaration of a type.

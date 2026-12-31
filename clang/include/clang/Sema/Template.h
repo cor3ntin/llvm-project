@@ -748,6 +748,11 @@ enum class TemplateSubstitutionKind : char {
 
     Decl *InstantiateTypedefNameDecl(TypedefNameDecl *D, bool IsTypeAlias);
     Decl *InstantiateAliasPackDecl(TypeAliasDecl *D);
+    FieldDecl *InstantiateField(FieldDecl *D, TypeLoc TL, bool IsPackElement);
+    Decl *InstantiateFieldPack(FieldDecl *D);
+    Decl *InstantiateIndirectFieldPack(IndirectFieldDecl *D,
+                                       ArrayRef<NamedDecl *> Chain,
+                                       FieldPackDecl *Pack);
     Decl *InstantiateTypeAliasTemplateDecl(TypeAliasTemplateDecl *D);
     ClassTemplatePartialSpecializationDecl *
     InstantiateClassTemplatePartialSpecialization(

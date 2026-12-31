@@ -51,9 +51,10 @@ class CollectUnexpandedParameterPacksVisitor
         auto *FTD = FD ? FD->getDescribedFunctionTemplate() : nullptr;
         if (FTD && FTD->getTemplateParameters()->getDepth() >= DepthLimit)
           return;
-      } else if (isa<TypeAliasDecl, TypeAliasPackDecl>(ND)) {
-        // Alias packs are not template parameters, so they have no depth to
-        // compare against the limit.
+      } else if (isa<TypeAliasDecl, TypeAliasPackDecl, FieldDecl,
+                     IndirectFieldDecl, FieldPackDecl>(ND)) {
+        // Alias packs and member packs are not template parameters, so they
+        // have no depth to compare against the limit.
       } else if (ND->isTemplateParameterPack() &&
                  getDepthAndIndex(ND).first >= DepthLimit) {
         return;
@@ -182,6 +183,14 @@ class CollectUnexpandedParameterPacksVisitor
     bool VisitDeclRefExpr(DeclRefExpr *E) override {
       if (E->getDecl()->isParameterPack())
         addUnexpanded(E->getDecl(), E->getLocation());
+
+      return true;
+    }
+
+    /// Record references to member packs.
+    bool VisitMemberExpr(MemberExpr *E) override {
+      if (E->getMemberDecl()->isMemberPack())
+        addUnexpanded(E->getMemberDecl(), E->getMemberLoc());
 
       return true;
     }
@@ -1015,6 +1024,22 @@ resolveDependentAliasPack(Sema &S, const DependentNameType *T,
   return findInstantiatedAliasPack(S, Pack, TemplateArgs);
 }
 
+/// Map a member pack declared in a class template to the \c FieldPackDecl it
+/// was expanded into when the class was instantiated, so that its size is
+/// known.
+///
+/// Returns null if the enclosing class has not been instantiated, or if the
+/// member pack could not be expanded there.
+static FieldPackDecl *
+findInstantiatedFieldPack(Sema &S, ValueDecl *D,
+                          const MultiLevelTemplateArgumentList &TemplateArgs) {
+  if (auto *Pack = dyn_cast<FieldPackDecl>(D))
+    return Pack;
+  Sema::ArgPackSubstIndexRAII SubstIndex(S, std::nullopt);
+  return dyn_cast_or_null<FieldPackDecl>(
+      S.FindInstantiatedDecl(D->getLocation(), D, TemplateArgs));
+}
+
 bool Sema::CheckParameterPacksForExpansion(
     SourceLocation EllipsisLoc, SourceRange PatternRange,
     ArrayRef<UnexpandedParameterPack> Unexpanded,
@@ -1060,6 +1085,18 @@ bool Sema::CheckParameterPacksForExpansion(
         ShouldExpand = false;
         continue;
       }
+    } else if (auto *Member = dyn_cast_if_present<ValueDecl>(
+                   dyn_cast<NamedDecl *>(ParmPack.first));
+               Member && Member->isMemberPack()) {
+      // Likewise, a member pack only knows its size once the class that
+      // declares it has been instantiated.
+      if (FieldPackDecl *Pack =
+              findInstantiatedFieldPack(*this, Member, TemplateArgs)) {
+        ParmPack.first = Pack;
+      } else {
+        ShouldExpand = false;
+        continue;
+      }
     }
 
     if (auto *TTP = dyn_cast<const TemplateTypeParmType *>(ParmPack.first)) {
@@ -1091,6 +1128,10 @@ bool Sema::CheckParameterPacksForExpansion(
       // An alias pack that has been expanded already knows its size.
       Name = Alias->getIdentifier();
       NumPrecomputedArguments = Alias->expansions().size();
+    } else if (auto *Member = dyn_cast_if_present<FieldPackDecl>(
+                   dyn_cast<NamedDecl *>(ParmPack.first))) {
+      Name = Member->getIdentifier();
+      NumPrecomputedArguments = Member->expansions().size();
     } else {
       NamedDecl *ND = cast<NamedDecl *>(ParmPack.first);
       if (isa<VarDecl>(ND))
@@ -1310,6 +1351,17 @@ UnsignedOrNone Sema::getNumArgumentsInExpansionFromUnexpanded(
                    dyn_cast<NamedDecl *>(Unexpanded[I].first));
                Alias && Alias->isPack()) {
       // Not expanded yet; we're not ready to expand this pack.
+      return std::nullopt;
+    } else if (auto *Member = dyn_cast_if_present<FieldPackDecl>(
+                   dyn_cast<NamedDecl *>(Unexpanded[I].first))) {
+      unsigned Size = Member->expansions().size();
+      assert((!Result || *Result == Size) && "inconsistent pack sizes");
+      Result = Size;
+      continue;
+    } else if (auto *Member = dyn_cast_if_present<ValueDecl>(
+                   dyn_cast<NamedDecl *>(Unexpanded[I].first));
+               Member && Member->isMemberPack()) {
+      // The class declaring this member pack has not been instantiated.
       return std::nullopt;
     } else {
       NamedDecl *ND = cast<NamedDecl *>(Unexpanded[I].first);
@@ -1559,6 +1611,8 @@ static bool isParameterPack(Expr *PackExpression) {
     ValueDecl *VD = D->getDecl();
     return VD->isParameterPack();
   }
+  if (auto *M = dyn_cast<MemberExpr>(PackExpression))
+    return M->getMemberDecl()->isMemberPack();
   return false;
 }
 
@@ -1574,8 +1628,36 @@ ExprResult Sema::ActOnPackIndexingExpr(Scope *S, Expr *PackExpression,
           << PackExpression;
     return ExprError();
   }
-  ExprResult Res =
-      BuildPackIndexingExpr(PackExpression, EllipsisLoc, IndexExpr, RSquareLoc);
+
+  // The member pack of an object whose class has been instantiated already
+  // knows its elements, even outside of a template: name each of them.
+  SmallVector<Expr *, 4> MemberPackElements;
+  auto *Member = dyn_cast<MemberExpr>(PackExpression);
+  auto *Pack = Member ? dyn_cast<FieldPackDecl>(Member->getMemberDecl())
+                      : nullptr;
+  if (Pack) {
+    CXXScopeSpec SS;
+    SS.Adopt(Member->getQualifierLoc());
+    for (ValueDecl *Elem : Pack->expansions()) {
+      LookupResult R(*this, Member->getMemberNameInfo(), LookupMemberName);
+      R.addDecl(Elem);
+      R.resolveKind();
+      ExprResult E = BuildMemberReferenceExpr(
+          Member->getBase(), Member->getBase()->getType(),
+          Member->getOperatorLoc(), Member->isArrow(), SS,
+          /*TemplateKWLoc=*/SourceLocation(),
+          /*FirstQualifierInScope=*/nullptr, R, /*TemplateArgs=*/nullptr,
+          /*S=*/nullptr);
+      if (E.isInvalid())
+        return ExprError();
+      MemberPackElements.push_back(E.get());
+    }
+  }
+
+  ExprResult Res = BuildPackIndexingExpr(PackExpression, EllipsisLoc,
+                                         IndexExpr, RSquareLoc,
+                                         MemberPackElements,
+                                         /*FullySubstituted=*/Pack != nullptr);
   if (!Res.isInvalid())
     DiagCompat(Res.get()->getBeginLoc(), diag_compat::pack_indexing);
   return Res;
@@ -1602,8 +1684,16 @@ ExprResult Sema::BuildPackIndexingExpr(Expr *PackExpression,
 
   if (Index && FullySubstituted) {
     if (*Index >= ExpandedExprs.size()) {
-      Diag(PackExpression->getBeginLoc(), diag::err_pack_index_out_of_bound)
-          << *Index << PackExpression << ExpandedExprs.size();
+      auto DB = Diag(PackExpression->getBeginLoc(),
+                     diag::err_pack_index_out_of_bound)
+                << *Index;
+      // Name a member pack accessed through an implicit `this` as written.
+      if (auto *M = dyn_cast<MemberExpr>(PackExpression);
+          M && M->isImplicitAccess())
+        DB << M->getMemberDecl();
+      else
+        DB << PackExpression;
+      DB << ExpandedExprs.size();
       return ExprError();
     }
   }

@@ -7035,6 +7035,10 @@ static bool MaybeHandleUnionActiveMemberChange(EvalInfo &Info,
                                       .getAsBaseOrMember().getPointer()));
       }
 
+    // Indexing a member pack names the selected member.
+    } else if (auto *PIE = dyn_cast<PackIndexingExpr>(E)) {
+      E = PIE->getSelectedExpr();
+
     //   -- Otherwise, S(E) is empty.
     } else {
       break;

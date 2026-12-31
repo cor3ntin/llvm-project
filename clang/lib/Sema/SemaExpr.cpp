@@ -3521,6 +3521,7 @@ ExprResult Sema::BuildDeclarationNameExpr(
   // exist in the high-level semantics.
   case Decl::Field:
   case Decl::IndirectField:
+  case Decl::FieldPack:
   case Decl::ObjCIvar:
     assert((getLangOpts().CPlusPlus || isAttrContext()) &&
            "building reference to field in C?");

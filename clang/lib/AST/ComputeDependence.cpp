@@ -708,6 +708,13 @@ ExprDependence clang::computeDependence(MemberExpr *E) {
     D |= toExprDependence(A.getArgument().getDependence());
 
   auto *MemberDecl = E->getMemberDecl();
+  // A member pack can only be named in a pack expansion. Once expanded, we no
+  // longer know which of its elements this refers to.
+  if (MemberDecl->isMemberPack()) {
+    D |= ExprDependence::UnexpandedPack;
+    if (isa<FieldPackDecl>(MemberDecl))
+      D |= ExprDependence::TypeValueInstantiation;
+  }
   if (FieldDecl *FD = dyn_cast<FieldDecl>(MemberDecl)) {
     DeclContext *DC = MemberDecl->getDeclContext();
     // dyn_cast_or_null is used to handle objC variables which do not

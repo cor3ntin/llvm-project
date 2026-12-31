@@ -17193,6 +17193,13 @@ TreeTransform<Derived>::TransformSizeOfPackExpr(SizeOfPackExpr *E) {
         ArgStorage = getSema().Context.getPackExpansionType(
             getSema().Context.getTypeDeclType(cast<TypeDecl>(Pack)),
             std::nullopt);
+      } else if (auto *Member = dyn_cast<ValueDecl>(Pack);
+                 Member && Member->isMemberPack()) {
+        // The class declaring the member pack has been instantiated, so we
+        // know how many elements it has.
+        return getDerived().RebuildSizeOfPackExpr(
+            E->getOperatorLoc(), Pack, E->getPackLoc(), E->getRParenLoc(),
+            *NumExpansions, {});
       } else if (auto *TTPD = dyn_cast<TemplateTemplateParmDecl>(Pack)) {
         ArgStorage = TemplateArgument(TemplateName(TTPD), std::nullopt);
       } else if (auto *UTP = dyn_cast<UniversalTemplateParmDecl>(Pack)) {

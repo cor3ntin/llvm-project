@@ -1567,7 +1567,10 @@ enum DeclCode {
   /// A UniversalTemplateParmDecl record.
   DECL_UNIVERSAL_TEMPLATE_PARM,
 
-  DECL_LAST = DECL_UNIVERSAL_TEMPLATE_PARM
+  /// A FieldPackDecl record.
+  DECL_FIELD_PACK,
+
+  DECL_LAST = DECL_FIELD_PACK
 };
 
 /// Record codes for each kind of statement or expression.
