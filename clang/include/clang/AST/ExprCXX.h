@@ -4496,6 +4496,16 @@ public:
 ///   static const unsigned value = sizeof...(Types);
 /// };
 /// \endcode
+///
+/// The pack can also be a member pack of a dependent class, which is named
+/// by an expression rather than a declaration until the class is known:
+///
+/// \code
+/// template<typename T>
+/// struct count_members {
+///   static const unsigned value = sizeof...(T::...members);
+/// };
+/// \endcode
 class SizeOfPackExpr final
     : public Expr,
       private llvm::TrailingObjects<SizeOfPackExpr, TemplateArgument> {
@@ -4527,6 +4537,10 @@ class SizeOfPackExpr final
   /// The parameter pack.
   NamedDecl *Pack = nullptr;
 
+  /// The expression naming a member pack of a dependent class, which is a
+  /// CXXDependentScopeMemberExpr or a DependentScopeDeclRefExpr naming a pack.
+  Stmt *PackExpr = nullptr;
+
   /// Create an expression that computes the length of
   /// the given parameter pack.
   SizeOfPackExpr(QualType SizeType, SourceLocation OperatorLoc, NamedDecl *Pack,
@@ -4543,6 +4557,17 @@ class SizeOfPackExpr final
                          : ExprDependence::ValueInstantiation);
   }
 
+  /// Create an expression that computes the length of the member pack named
+  /// by \p PackExpr.
+  SizeOfPackExpr(QualType SizeType, SourceLocation OperatorLoc, Expr *PackExpr,
+                 SourceLocation PackLoc, SourceLocation RParenLoc)
+      : Expr(SizeOfPackExprClass, SizeType, VK_PRValue, OK_Ordinary),
+        OperatorLoc(OperatorLoc), PackLoc(PackLoc), RParenLoc(RParenLoc),
+        Length(0), PackExpr(PackExpr) {
+    setDependence(ExprDependence::ValueInstantiation |
+                  (PackExpr->getDependence() & ExprDependence::Error));
+  }
+
   /// Create an empty expression.
   SizeOfPackExpr(EmptyShell Empty, unsigned NumPartialArgs)
       : Expr(SizeOfPackExprClass, Empty), Length(NumPartialArgs) {}
@@ -4553,6 +4578,9 @@ public:
                                 SourceLocation RParenLoc,
                                 UnsignedOrNone Length = std::nullopt,
                                 ArrayRef<TemplateArgument> PartialArgs = {});
+  static SizeOfPackExpr *Create(ASTContext &Context, SourceLocation OperatorLoc,
+                                Expr *PackExpr, SourceLocation PackLoc,
+                                SourceLocation RParenLoc);
   static SizeOfPackExpr *CreateDeserialized(ASTContext &Context,
                                             unsigned NumPartialArgs);
 
@@ -4565,8 +4593,12 @@ public:
   /// Determine the location of the right parenthesis.
   SourceLocation getRParenLoc() const { return RParenLoc; }
 
-  /// Retrieve the parameter pack.
+  /// Retrieve the parameter pack, unless it is a member pack of a dependent
+  /// class.
   NamedDecl *getPack() const { return Pack; }
+
+  /// Retrieve the expression naming a member pack of a dependent class.
+  Expr *getPackExpr() const { return cast_or_null<Expr>(PackExpr); }
 
   /// Retrieve the length of the parameter pack.
   ///
@@ -4602,10 +4634,14 @@ public:
 
   // Iterators
   child_range children() {
+    if (PackExpr)
+      return child_range(&PackExpr, &PackExpr + 1);
     return child_range(child_iterator(), child_iterator());
   }
 
   const_child_range children() const {
+    if (PackExpr)
+      return const_child_range(&PackExpr, &PackExpr + 1);
     return const_child_range(const_child_iterator(), const_child_iterator());
   }
 };

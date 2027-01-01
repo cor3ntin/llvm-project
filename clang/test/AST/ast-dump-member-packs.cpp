@@ -1,4 +1,5 @@
 // RUN: %clang_cc1 -std=c++2c -ast-dump -ast-dump-filter Test %s | FileCheck %s
+// RUN: %clang_cc1 -std=c++2c -ast-print %s | FileCheck %s --check-prefix=PRINT
 
 template <typename... T>
 struct Test {
@@ -50,3 +51,16 @@ auto TestDependent(V v) { return (v. ...elems + ...); }
 // CHECK-LABEL: FunctionTemplateDecl {{.*}} TestDependent
 // CHECK: CXXFoldExpr
 // CHECK: CXXDependentScopeMemberExpr {{.*}} '<dependent type>' lvalue . ...elems
+
+template <typename V>
+unsigned TestSizeof(const V &v) {
+  return sizeof...(V::...elems) + sizeof...(v. ...elems);
+}
+
+// CHECK-LABEL: FunctionTemplateDecl {{.*}} TestSizeof
+// CHECK: SizeOfPackExpr {{.*}} '{{.*}}'{{$}}
+// CHECK-NEXT: DependentScopeDeclRefExpr {{.*}} '<dependent type>' lvalue ...elems
+// CHECK: SizeOfPackExpr {{.*}} '{{.*}}'{{$}}
+// CHECK-NEXT: CXXDependentScopeMemberExpr {{.*}} '<dependent type>' lvalue . ...elems
+
+// PRINT: return sizeof...(V::...elems) + sizeof...(v. ...elems);

@@ -29,6 +29,13 @@ constexpr auto sumSizesOf() {
   return (V::...sizes + ...);
 }
 
+template <typename V> constexpr unsigned countElems() {
+  return sizeof...(V::...elems);
+}
+template <typename V> constexpr unsigned countSizes(const V &v) {
+  return sizeof...(v. ...sizes);
+}
+
 template <typename... T>
 struct OutOfLine {
   static T... muts;
@@ -51,6 +58,8 @@ static_assert(Tuple<int, long>::sumSizes() == sizeof(int) + sizeof(long));
 static_assert(Tuple<int, int, int>(1, 2, 3).sum() == 6);
 static_assert(sumOf(InPCH) == 3);
 static_assert(sumSizesOf<Tuple<char, short>>() == 3);
+static_assert(countElems<Tuple<int, char, long>>() == 3);
+static_assert(countSizes(InPCH) == 2);
 
 // The definitions of the elements stay distinct once deserialized.
 // CHECK-DAG: @_ZN9OutOfLineIJciEE6muts.0E = linkonce_odr global i8 10

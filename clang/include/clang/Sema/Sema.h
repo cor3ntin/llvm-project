@@ -15075,6 +15075,32 @@ public:
                                           SourceLocation NameLoc,
                                           SourceLocation RParenLoc);
 
+  /// Build an expression computing the size of the pack \p Pack.
+  ExprResult BuildSizeofPackExpr(SourceLocation OpLoc, NamedDecl *Pack,
+                                 SourceLocation PackLoc,
+                                 SourceLocation RParenLoc);
+
+  /// Called when an expression computing the size of a member pack named
+  /// through its class is parsed: 'sizeof...(T::...name)'. \p EllipsisLoc is
+  /// the location of the ellipsis before the name, if any.
+  ExprResult ActOnSizeofQualifiedPackExpr(
+      SourceLocation OpLoc, CXXScopeSpec &SS, SourceLocation EllipsisLoc,
+      IdentifierInfo &Name, SourceLocation NameLoc, SourceLocation RParenLoc);
+
+  /// Build an expression computing the size of a member pack named through
+  /// its class. \p NamedAsPack is whether the name was preceded by an ellipsis,
+  /// which is required when the class is dependent.
+  ExprResult BuildSizeofQualifiedPackExpr(SourceLocation OpLoc,
+                                          CXXScopeSpec &SS,
+                                          const DeclarationNameInfo &NameInfo,
+                                          bool NamedAsPack,
+                                          SourceLocation RParenLoc);
+
+  /// Build an expression computing the size of the member pack named by
+  /// \p Operand, a member access such as 'obj. ...name'.
+  ExprResult BuildSizeofMemberPackExpr(SourceLocation OpLoc, Expr *Operand,
+                                       SourceLocation RParenLoc);
+
   ExprResult ActOnPackIndexingExpr(Scope *S, Expr *PackExpression,
                                    SourceLocation EllipsisLoc,
                                    SourceLocation LSquareLoc, Expr *IndexExpr,

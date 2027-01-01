@@ -2388,6 +2388,7 @@ void ASTStmtWriter::VisitSizeOfPackExpr(SizeOfPackExpr *E) {
   Record.AddSourceLocation(E->PackLoc);
   Record.AddSourceLocation(E->RParenLoc);
   Record.AddDeclRef(E->Pack);
+  Record.AddStmt(E->PackExpr);
   if (E->isPartiallySubstituted()) {
     for (const auto &TA : E->getPartialArguments())
       Record.AddTemplateArgument(TA);

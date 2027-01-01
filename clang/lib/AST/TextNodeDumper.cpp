@@ -1701,6 +1701,8 @@ void TextNodeDumper::VisitDeclRefExpr(const DeclRefExpr *Node) {
 
 void clang::TextNodeDumper::VisitDependentScopeDeclRefExpr(
     const DependentScopeDeclRefExpr *Node) {
+  if (Node->isPack())
+    OS << " ..." << Node->getDeclName();
 
   dumpNestedNameSpecifier(Node->getQualifier());
 }
@@ -1969,8 +1971,10 @@ void TextNodeDumper::VisitExprWithCleanups(const ExprWithCleanups *Node) {
 }
 
 void TextNodeDumper::VisitSizeOfPackExpr(const SizeOfPackExpr *Node) {
-  dumpPointer(Node->getPack());
-  dumpName(Node->getPack());
+  if (const NamedDecl *Pack = Node->getPack()) {
+    dumpPointer(Pack);
+    dumpName(Pack);
+  }
 }
 
 void TextNodeDumper::VisitCXXDependentScopeMemberExpr(

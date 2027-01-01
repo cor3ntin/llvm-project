@@ -8657,10 +8657,15 @@ ExpectedStmt ASTNodeImporter::VisitSizeOfPackExpr(SizeOfPackExpr *E) {
   Error Err = Error::success();
   auto ToOperatorLoc = importChecked(Err, E->getOperatorLoc());
   auto ToPack = importChecked(Err, E->getPack());
+  auto ToPackExpr = importChecked(Err, E->getPackExpr());
   auto ToPackLoc = importChecked(Err, E->getPackLoc());
   auto ToRParenLoc = importChecked(Err, E->getRParenLoc());
   if (Err)
     return std::move(Err);
+
+  if (ToPackExpr)
+    return SizeOfPackExpr::Create(Importer.getToContext(), ToOperatorLoc,
+                                  ToPackExpr, ToPackLoc, ToRParenLoc);
 
   UnsignedOrNone Length = std::nullopt;
   if (!E->isValueDependent())

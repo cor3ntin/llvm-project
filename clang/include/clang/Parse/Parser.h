@@ -4197,6 +4197,16 @@ private:
   /// \endverbatim
   ExprResult ParseUnaryExprOrTypeTraitExpression();
 
+  /// Parse the operand of a sizeof... expression naming a member pack, which
+  /// starts at the opening parenthesis.
+  ///
+  /// \verbatim
+  ///       '(' 'typename'[opt] nested-name-specifier '...'[opt] identifier ')'
+  ///       '(' postfix-expression '.' '...'[opt] identifier ')'
+  ///       '(' postfix-expression '->' '...'[opt] identifier ')'
+  /// \endverbatim
+  ExprResult ParseSizeofMemberPackExpression(SourceLocation OpLoc);
+
   /// ParseBuiltinPrimaryExpression
   ///
   /// \verbatim

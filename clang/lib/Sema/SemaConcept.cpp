@@ -498,6 +498,8 @@ public:
   }
 
   bool TraverseSizeOfPackExpr(SizeOfPackExpr *SOPE) {
+    if (Expr *PackExpr = SOPE->getPackExpr())
+      return TraverseStmt(PackExpr);
     return TraverseDecl(SOPE->getPack());
   }
 

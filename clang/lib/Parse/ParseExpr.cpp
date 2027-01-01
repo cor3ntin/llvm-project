@@ -2232,6 +2232,60 @@ ExprResult Parser::ParseSYCLUniqueStableNameExpression() {
       OpLoc, T.getOpenLocation(), T.getCloseLocation(), Ty.get());
 }
 
+ExprResult Parser::ParseSizeofMemberPackExpression(SourceLocation OpLoc) {
+  BalancedDelimiterTracker T(*this, tok::l_paren);
+  T.consumeOpen();
+
+  EnterExpressionEvaluationContext Unevaluated(
+      Actions, Sema::ExpressionEvaluationContext::Unevaluated,
+      Sema::ReuseLambdaContextDecl);
+
+  // 'typename' may precede the name of an alias pack.
+  SourceLocation TypenameLoc;
+  TryConsumeToken(tok::kw_typename, TypenameLoc);
+
+  if (MightBeCXXScopeToken() && TryAnnotateCXXScopeToken()) {
+    T.skipToEnd();
+    return ExprError();
+  }
+
+  // A member pack named through its class.
+  if (Tok.is(tok::annot_cxxscope)) {
+    unsigned NameOffset = NextToken().is(tok::ellipsis) ? 2 : 1;
+    if (GetLookAheadToken(NameOffset).is(tok::identifier) &&
+        GetLookAheadToken(NameOffset + 1).is(tok::r_paren)) {
+      CXXScopeSpec SS;
+      Actions.RestoreNestedNameSpecifierAnnotation(
+          Tok.getAnnotationValue(), Tok.getAnnotationRange(), SS);
+      ConsumeAnnotationToken();
+      SourceLocation PackEllipsisLoc;
+      TryConsumeToken(tok::ellipsis, PackEllipsisLoc);
+      IdentifierInfo *Name = Tok.getIdentifierInfo();
+      SourceLocation NameLoc = ConsumeToken();
+      T.consumeClose();
+      return Actions.ActOnSizeofQualifiedPackExpr(
+          OpLoc, SS, PackEllipsisLoc, *Name, NameLoc, T.getCloseLocation());
+    }
+  }
+
+  if (TypenameLoc.isValid()) {
+    Diag(Tok, diag::err_expected_qualified_after_typename);
+    T.skipToEnd();
+    return ExprError();
+  }
+
+  // A member pack named through an object.
+  ExprResult Operand = ParseExpression();
+  if (Operand.isInvalid()) {
+    T.skipToEnd();
+    return ExprError();
+  }
+  if (T.consumeClose())
+    return ExprError();
+  return Actions.BuildSizeofMemberPackExpr(OpLoc, Operand.get(),
+                                           T.getCloseLocation());
+}
+
 ExprResult Parser::ParseUnaryExprOrTypeTraitExpression() {
   assert(Tok.isOneOf(tok::kw_sizeof, tok::kw___datasizeof, tok::kw___alignof,
                      tok::kw_alignof, tok::kw__Alignof, tok::kw_vec_step,
@@ -2244,6 +2298,12 @@ ExprResult Parser::ParseUnaryExprOrTypeTraitExpression() {
   // [C++11] 'sizeof' '...' '(' identifier ')'
   if (Tok.is(tok::ellipsis) && OpTok.is(tok::kw_sizeof)) {
     SourceLocation EllipsisLoc = ConsumeToken();
+    // C++2c P1858: 'sizeof...(T::...name)', 'sizeof...(obj. ...name)'.
+    if (getLangOpts().CPlusPlus26 && Tok.is(tok::l_paren) &&
+        !(NextToken().is(tok::identifier) &&
+          GetLookAheadToken(2).is(tok::r_paren)))
+      return ParseSizeofMemberPackExpression(OpTok.getLocation());
+
     SourceLocation LParenLoc, RParenLoc;
     IdentifierInfo *Name = nullptr;
     SourceLocation NameLoc;

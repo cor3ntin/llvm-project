@@ -7289,6 +7289,8 @@ struct MarkUsedTemplateParameterVisitor : DynamicRecursiveASTVisitor {
   }
 
   bool TraverseSizeOfPackExpr(SizeOfPackExpr *SOPE) override {
+    if (Expr *PackExpr = SOPE->getPackExpr())
+      return TraverseStmt(PackExpr);
     return TraverseDecl(SOPE->getPack());
   }
 };

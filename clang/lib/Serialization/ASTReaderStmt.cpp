@@ -2315,6 +2315,7 @@ void ASTStmtReader::VisitSizeOfPackExpr(SizeOfPackExpr *E) {
   E->PackLoc = readSourceLocation();
   E->RParenLoc = readSourceLocation();
   E->Pack = Record.readDeclAs<NamedDecl>();
+  E->PackExpr = Record.readSubStmt();
   if (E->isPartiallySubstituted()) {
     assert(E->Length == NumPartialArgs);
     for (auto *I = E->getTrailingObjects(), *E = I + NumPartialArgs; I != E;

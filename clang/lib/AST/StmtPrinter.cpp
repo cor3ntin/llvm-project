@@ -2760,7 +2760,12 @@ void StmtPrinter::VisitPackExpansionExpr(PackExpansionExpr *E) {
 }
 
 void StmtPrinter::VisitSizeOfPackExpr(SizeOfPackExpr *E) {
-  OS << "sizeof...(" << *E->getPack() << ")";
+  OS << "sizeof...(";
+  if (Expr *PackExpr = E->getPackExpr())
+    PrintExpr(PackExpr);
+  else
+    OS << *E->getPack();
+  OS << ")";
 }
 
 void StmtPrinter::VisitPackIndexingExpr(PackIndexingExpr *E) {

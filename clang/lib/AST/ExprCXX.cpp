@@ -1751,6 +1751,15 @@ SizeOfPackExpr *SizeOfPackExpr::Create(ASTContext &Context,
                                       PackLoc, RParenLoc, Length, PartialArgs);
 }
 
+SizeOfPackExpr *SizeOfPackExpr::Create(ASTContext &Context,
+                                       SourceLocation OperatorLoc,
+                                       Expr *PackExpr, SourceLocation PackLoc,
+                                       SourceLocation RParenLoc) {
+  void *Storage = Context.Allocate(totalSizeToAlloc<TemplateArgument>(0));
+  return new (Storage) SizeOfPackExpr(Context.getSizeType(), OperatorLoc,
+                                      PackExpr, PackLoc, RParenLoc);
+}
+
 SizeOfPackExpr *SizeOfPackExpr::CreateDeserialized(ASTContext &Context,
                                                    unsigned NumPartialArgs) {
   void *Storage =

@@ -3854,6 +3854,30 @@ public:
                                   RParenLoc, Length, PartialArgs);
   }
 
+  /// Build a new expression computing the size of a member pack named
+  /// through its class, 'sizeof...(T::...name)'.
+  ///
+  /// By default, performs semantic analysis to build the new expression.
+  /// Subclasses may override this routine to provide different behavior.
+  ExprResult RebuildSizeOfQualifiedPackExpr(SourceLocation OperatorLoc,
+                                            CXXScopeSpec &SS,
+                                            const DeclarationNameInfo &NameInfo,
+                                            SourceLocation RParenLoc) {
+    return getSema().BuildSizeofQualifiedPackExpr(
+        OperatorLoc, SS, NameInfo, /*NamedAsPack=*/true, RParenLoc);
+  }
+
+  /// Build a new expression computing the size of a member pack named
+  /// through an object, 'sizeof...(obj. ...name)'.
+  ///
+  /// By default, performs semantic analysis to build the new expression.
+  /// Subclasses may override this routine to provide different behavior.
+  ExprResult RebuildSizeOfMemberPackExpr(SourceLocation OperatorLoc,
+                                         Expr *Operand,
+                                         SourceLocation RParenLoc) {
+    return getSema().BuildSizeofMemberPackExpr(OperatorLoc, Operand, RParenLoc);
+  }
+
   ExprResult RebuildPackIndexingExpr(SourceLocation EllipsisLoc,
                                      SourceLocation RSquareLoc,
                                      Expr *PackIdExpression, Expr *IndexExpr,
@@ -17174,6 +17198,32 @@ TreeTransform<Derived>::TransformSizeOfPackExpr(SizeOfPackExpr *E) {
 
   EnterExpressionEvaluationContext Unevaluated(
       getSema(), Sema::ExpressionEvaluationContext::Unevaluated);
+
+  // A member pack of a dependent class is looked up in the substituted class.
+  if (Expr *PackExpr = E->getPackExpr()) {
+    // The member pack is not expanded by an enclosing pack expansion.
+    Sema::ArgPackSubstIndexRAII SubstIndex(getSema(), std::nullopt);
+    if (auto *Qualified = dyn_cast<DependentScopeDeclRefExpr>(PackExpr)) {
+      NestedNameSpecifierLoc QualifierLoc =
+          getDerived().TransformNestedNameSpecifierLoc(
+              Qualified->getQualifierLoc());
+      if (!QualifierLoc)
+        return ExprError();
+      DeclarationNameInfo NameInfo =
+          getDerived().TransformDeclarationNameInfo(Qualified->getNameInfo());
+      if (!NameInfo.getName())
+        return ExprError();
+      CXXScopeSpec SS;
+      SS.Adopt(QualifierLoc);
+      return getDerived().RebuildSizeOfQualifiedPackExpr(
+          E->getOperatorLoc(), SS, NameInfo, E->getRParenLoc());
+    }
+    ExprResult Operand = getDerived().TransformExpr(PackExpr);
+    if (Operand.isInvalid())
+      return ExprError();
+    return getDerived().RebuildSizeOfMemberPackExpr(
+        E->getOperatorLoc(), Operand.get(), E->getRParenLoc());
+  }
 
   ArrayRef<TemplateArgument> PackArgs;
   TemplateArgument ArgStorage;

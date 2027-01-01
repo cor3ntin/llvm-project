@@ -293,6 +293,9 @@ class CollectUnexpandedParameterPacksVisitor
       return true;
     }
 
+    /// The member pack named by a sizeof... expression is not unexpanded.
+    bool TraverseSizeOfPackExpr(SizeOfPackExpr *) override { return true; }
+
     /// Suppress traversal into types that do not contain
     /// unexpanded parameter packs.
     bool TraverseType(QualType T, bool TraverseQualifier = true) override {
@@ -1665,6 +1668,17 @@ class ParameterPackValidatorCCC final : public CorrectionCandidateCallback {
 
 }
 
+/// Whether sizeof... can compute the size of \p D.
+static bool isSizeofPackOperand(const NamedDecl *D) {
+  if (!D)
+    return false;
+  if (D->isParameterPack())
+    return true;
+  if (const auto *Alias = dyn_cast<TypeAliasDecl>(D))
+    return Alias->isPack();
+  return isa<TypeAliasPackDecl>(D);
+}
+
 ExprResult Sema::ActOnSizeofParameterPackExpr(Scope *S,
                                               SourceLocation OpLoc,
                                               IdentifierInfo &Name,
@@ -1703,25 +1717,133 @@ ExprResult Sema::ActOnSizeofParameterPackExpr(Scope *S,
     return ExprError();
   }
 
-  auto IsPack = [](const NamedDecl *D) {
-    if (!D)
-      return false;
-    if (D->isParameterPack())
-      return true;
-    if (const auto *Alias = dyn_cast<TypeAliasDecl>(D))
-      return Alias->isPack();
-    return isa<TypeAliasPackDecl>(D);
-  };
-
-  if (!IsPack(ParameterPack)) {
+  if (!isSizeofPackOperand(ParameterPack)) {
     Diag(NameLoc, diag::err_expected_name_of_pack) << &Name;
     return ExprError();
   }
 
-  MarkAnyDeclReferenced(OpLoc, ParameterPack, true);
+  return BuildSizeofPackExpr(OpLoc, ParameterPack, NameLoc, RParenLoc);
+}
 
-  return SizeOfPackExpr::Create(Context, OpLoc, ParameterPack, NameLoc,
-                                RParenLoc);
+ExprResult Sema::BuildSizeofPackExpr(SourceLocation OpLoc, NamedDecl *Pack,
+                                     SourceLocation PackLoc,
+                                     SourceLocation RParenLoc) {
+  MarkAnyDeclReferenced(OpLoc, Pack, true);
+
+  // The size of an expanded member pack or alias pack is known.
+  UnsignedOrNone Length = std::nullopt;
+  if (auto *MemberPack = dyn_cast<MemberPackDecl>(Pack))
+    Length = MemberPack->expansions().size();
+  else if (auto *AliasPack = dyn_cast<TypeAliasPackDecl>(Pack))
+    Length = AliasPack->expansions().size();
+  return SizeOfPackExpr::Create(Context, OpLoc, Pack, PackLoc, RParenLoc,
+                                Length);
+}
+
+ExprResult Sema::ActOnSizeofQualifiedPackExpr(
+    SourceLocation OpLoc, CXXScopeSpec &SS, SourceLocation EllipsisLoc,
+    IdentifierInfo &Name, SourceLocation NameLoc, SourceLocation RParenLoc) {
+  return BuildSizeofQualifiedPackExpr(OpLoc, SS,
+                                      DeclarationNameInfo(&Name, NameLoc),
+                                      EllipsisLoc.isValid(), RParenLoc);
+}
+
+ExprResult
+Sema::BuildSizeofQualifiedPackExpr(SourceLocation OpLoc, CXXScopeSpec &SS,
+                                   const DeclarationNameInfo &NameInfo,
+                                   bool NamedAsPack, SourceLocation RParenLoc) {
+  if (SS.isInvalid())
+    return ExprError();
+
+  LookupResult R(*this, NameInfo, LookupOrdinaryName);
+  DeclContext *DC = computeDeclContext(SS, /*EnteringContext=*/false);
+  bool Dependent = !DC && isDependentScopeSpecifier(SS);
+  if (DC) {
+    if (RequireCompleteDeclContext(SS, DC))
+      return ExprError();
+    LookupQualifiedName(R, DC);
+    Dependent = R.wasNotFoundInCurrentInstantiation();
+  }
+
+  // The member is looked up once the class is known.
+  if (Dependent) {
+    if (!NamedAsPack) {
+      Diag(NameInfo.getLoc(), diag::err_member_pack_needs_ellipsis)
+          << NameInfo.getName() << /*'::...'*/ 2
+          << FixItHint::CreateInsertion(NameInfo.getLoc(), "...");
+      return ExprError();
+    }
+    if (SS.getScopeRep().containsUnexpandedParameterPack()) {
+      Diag(NameInfo.getLoc(), diag::err_sizeof_member_pack_of_pack)
+          << SS.getRange();
+      return ExprError();
+    }
+    Expr *PackExpr = DependentScopeDeclRefExpr::Create(
+        Context, SS.getWithLocInContext(Context),
+        /*TemplateKWLoc=*/SourceLocation(), NameInfo, /*TemplateArgs=*/nullptr,
+        /*IsPack=*/true);
+    return SizeOfPackExpr::Create(Context, OpLoc, PackExpr, NameInfo.getLoc(),
+                                  RParenLoc);
+  }
+
+  if (R.isAmbiguous())
+    return ExprError();
+  if (R.empty() && DC) {
+    Diag(NameInfo.getLoc(), diag::err_no_member)
+        << NameInfo.getName() << DC << SS.getRange();
+    return ExprError();
+  }
+  NamedDecl *Pack = R.getAsSingle<NamedDecl>();
+  if (!isSizeofPackOperand(Pack)) {
+    Diag(NameInfo.getLoc(), diag::err_expected_name_of_pack)
+        << NameInfo.getName();
+    return ExprError();
+  }
+  return BuildSizeofPackExpr(OpLoc, Pack, NameInfo.getLoc(), RParenLoc);
+}
+
+ExprResult Sema::BuildSizeofMemberPackExpr(SourceLocation OpLoc, Expr *Operand,
+                                           SourceLocation RParenLoc) {
+  Expr *Base = nullptr;
+  ValueDecl *Member = nullptr;
+  if (auto *ME = dyn_cast<MemberExpr>(Operand)) {
+    Base = ME->getBase();
+    Member = ME->getMemberDecl();
+  } else if (auto *DRE = dyn_cast<DeclRefExpr>(Operand)) {
+    Member = DRE->getDecl();
+  }
+
+  // The member of a dependent class is looked up once the class is known.
+  auto *Dependent = dyn_cast<CXXDependentScopeMemberExpr>(Operand);
+  if (Dependent) {
+    if (!Dependent->isPack()) {
+      Diag(Dependent->getMemberLoc(), diag::err_member_pack_needs_ellipsis)
+          << Dependent->getMember() << (Dependent->isArrow() ? 1 : 0)
+          << FixItHint::CreateInsertion(Dependent->getMemberLoc(), " ...");
+      return ExprError();
+    }
+    if (!Dependent->isImplicitAccess())
+      Base = Dependent->getBase();
+  } else if (!Member || !Member->isMemberPack()) {
+    Diag(Operand->getExprLoc(), diag::err_expected_name_of_pack)
+        << Operand << Operand->getSourceRange();
+    return ExprError();
+  }
+
+  // The elements of a pack could have member packs of different sizes.
+  NestedNameSpecifier Qualifier =
+      Dependent ? Dependent->getQualifier() : std::nullopt;
+  if ((Base && Base->containsUnexpandedParameterPack()) ||
+      (Qualifier && Qualifier.containsUnexpandedParameterPack())) {
+    Diag(Operand->getExprLoc(), diag::err_sizeof_member_pack_of_pack)
+        << Operand->getSourceRange();
+    return ExprError();
+  }
+
+  if (Dependent)
+    return SizeOfPackExpr::Create(Context, OpLoc, Operand,
+                                  Dependent->getMemberLoc(), RParenLoc);
+  return BuildSizeofPackExpr(OpLoc, Member, Operand->getExprLoc(), RParenLoc);
 }
 
 static bool isParameterPack(Expr *PackExpression) {

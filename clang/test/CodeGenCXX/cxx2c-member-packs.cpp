@@ -1,4 +1,5 @@
 // RUN: %clang_cc1 -std=c++2c -triple x86_64-linux-gnu -emit-llvm -o - %s | FileCheck %s
+// RUN: %clang_cc1 -std=c++2c -triple x86_64-linux-gnu -emit-llvm -o - %s | FileCheck %s --check-prefix=MANGLE
 
 template <typename... T>
 struct Tuple {
@@ -63,3 +64,42 @@ template <typename... T> T... OutOfLine<T...>::muts = T(10 * sizeof(T));
 
 char *firstOutOfLine() { return &OutOfLine<char, int>::muts...[0]; }
 int *secondOutOfLine() { return &OutOfLine<char, int>::muts...[1]; }
+
+// The mangling of sizeof... of a member pack of a dependent class is not
+// specified: it is mangled like the expression naming the pack.
+template <typename V>
+auto countedArray(V) -> char (*)[sizeof...(V::...elems)] { return nullptr; }
+template <typename V>
+auto countedArrayObject(V v) -> char (*)[sizeof...(v. ...elems)] {
+  return nullptr;
+}
+void useCountedArrays() {
+  countedArray(t);
+  countedArrayObject(t);
+}
+
+// MANGLE-DAG: define {{.*}} @_Z12countedArrayI5TupleIJcidEEEPAsZsrT_5elems_cS2_(
+// MANGLE-DAG: define {{.*}} @_Z18countedArrayObjectI5TupleIJcidEEEPAsZdtfp_5elems_cT_(
+
+// sizeof... of a member pack or an alias pack of the class, once it is
+// instantiated, is mangled as the name of the pack.
+template <typename... T>
+struct Sized {
+  T... elems;
+  using ...types = T;
+  template <typename U>
+  static auto byMember(U) -> char (*)[sizeof...(elems) + sizeof(U)] {
+    return nullptr;
+  }
+  template <typename U>
+  static auto byAlias(U) -> char (*)[sizeof...(types) + sizeof(U)] {
+    return nullptr;
+  }
+};
+void useSized() {
+  Sized<int, char>::byMember(1L);
+  Sized<int, char>::byAlias(1L);
+}
+
+// MANGLE-DAG: define {{.*}} @_ZN5SizedIJicEE8byMemberIlEEPAplsZ5elemsstT__cS2_(
+// MANGLE-DAG: define {{.*}} @_ZN5SizedIJicEE7byAliasIlEEPAplsZ5typesstT__cS2_(

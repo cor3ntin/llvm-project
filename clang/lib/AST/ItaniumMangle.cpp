@@ -6054,7 +6054,10 @@ recurse:
     }
 
     Out << "sZ";
-    mangleReferenceToPack(SPE->getPack());
+    if (const Expr *PackExpr = SPE->getPackExpr())
+      mangleExpression(PackExpr);
+    else
+      mangleReferenceToPack(SPE->getPack());
     break;
   }
 
@@ -6281,8 +6284,14 @@ void CXXNameMangler::mangleReferenceToPack(const NamedDecl *Pack) {
     mangleTemplateParameter(NTTP->getDepth(), NTTP->getIndex());
   else if (const auto *TempTP = dyn_cast<TemplateTemplateParmDecl>(Pack))
     mangleTemplateParameter(TempTP->getDepth(), TempTP->getIndex());
+  else if (const auto *UTP = dyn_cast<UniversalTemplateParmDecl>(Pack))
+    mangleTemplateParameter(UTP->getDepth(), UTP->getIndex());
+  else if (const auto *Param = dyn_cast<ParmVarDecl>(Pack))
+    mangleFunctionParam(Param);
   else
-    mangleFunctionParam(cast<ParmVarDecl>(Pack));
+    // FIXME: The mangling of a reference to a member pack or an alias pack is
+    // not specified.
+    mangleSourceName(Pack->getIdentifier());
 }
 
 // Helper to provide ancillary information on a template used to mangle its

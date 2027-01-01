@@ -3309,6 +3309,10 @@ void EnqueueVisitor::VisitVAArgExpr(const VAArgExpr *E) {
   AddTypeLoc(E->getWrittenTypeInfo());
 }
 void EnqueueVisitor::VisitSizeOfPackExpr(const SizeOfPackExpr *E) {
+  if (const Expr *PackExpr = E->getPackExpr()) {
+    AddStmt(PackExpr);
+    return;
+  }
   WL.push_back(SizeOfPackExprParts(E, Parent));
 }
 void EnqueueVisitor::VisitOpaqueValueExpr(const OpaqueValueExpr *E) {
@@ -5274,8 +5278,8 @@ static const Decl *getDeclFromExpr(const Stmt *E) {
           dyn_cast<SubstNonTypeTemplateParmPackExpr>(E))
     return NTTP->getParameterPack();
   if (const SizeOfPackExpr *SizeOfPack = dyn_cast<SizeOfPackExpr>(E))
-    if (isa<NonTypeTemplateParmDecl>(SizeOfPack->getPack()) ||
-        isa<ParmVarDecl>(SizeOfPack->getPack()))
+    if (isa_and_nonnull<NonTypeTemplateParmDecl, ParmVarDecl>(
+            SizeOfPack->getPack()))
       return SizeOfPack->getPack();
 
   return nullptr;

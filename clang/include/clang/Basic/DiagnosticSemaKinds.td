@@ -6357,6 +6357,8 @@ def err_member_pack_not_data_member : Error<
   "only data members can be member packs">;
 def err_member_pack_template : Error<
   "a variable template cannot be a member pack">;
+def err_sizeof_member_pack_of_pack : Error<
+  "'sizeof...' of a member pack of a pack is not supported">;
 def err_member_not_a_pack : Error<"%0 is not a member pack">;
 def err_member_pack_needs_ellipsis : Error<
   "member pack %0 must be named with '%select{. ...|-> ...|::...}1'">;
