@@ -556,11 +556,12 @@ OverloadExpr::OverloadExpr(StmtClass SC, EmptyShell Empty, unsigned NumResults,
 DependentScopeDeclRefExpr::DependentScopeDeclRefExpr(
     QualType Ty, NestedNameSpecifierLoc QualifierLoc,
     SourceLocation TemplateKWLoc, const DeclarationNameInfo &NameInfo,
-    const TemplateArgumentListInfo *Args)
+    const TemplateArgumentListInfo *Args, bool IsPack)
     : Expr(DependentScopeDeclRefExprClass, Ty, VK_LValue, OK_Ordinary),
       QualifierLoc(QualifierLoc), NameInfo(NameInfo) {
   DependentScopeDeclRefExprBits.HasTemplateKWAndArgsInfo =
       (Args != nullptr) || TemplateKWLoc.isValid();
+  DependentScopeDeclRefExprBits.IsPack = IsPack;
   if (Args) {
     getTrailingObjects<ASTTemplateKWAndArgsInfo>()->initializeFrom(
         TemplateKWLoc, *Args, getTrailingObjects<TemplateArgumentLoc>());
@@ -574,15 +575,15 @@ DependentScopeDeclRefExpr::DependentScopeDeclRefExpr(
 DependentScopeDeclRefExpr *DependentScopeDeclRefExpr::Create(
     const ASTContext &Context, NestedNameSpecifierLoc QualifierLoc,
     SourceLocation TemplateKWLoc, const DeclarationNameInfo &NameInfo,
-    const TemplateArgumentListInfo *Args) {
+    const TemplateArgumentListInfo *Args, bool IsPack) {
   assert(QualifierLoc && "should be created for dependent qualifiers");
   bool HasTemplateKWAndArgsInfo = Args || TemplateKWLoc.isValid();
   std::size_t Size =
       totalSizeToAlloc<ASTTemplateKWAndArgsInfo, TemplateArgumentLoc>(
           HasTemplateKWAndArgsInfo, Args ? Args->size() : 0);
   void *Mem = Context.Allocate(Size);
-  return new (Mem) DependentScopeDeclRefExpr(Context.DependentTy, QualifierLoc,
-                                             TemplateKWLoc, NameInfo, Args);
+  return new (Mem) DependentScopeDeclRefExpr(
+      Context.DependentTy, QualifierLoc, TemplateKWLoc, NameInfo, Args, IsPack);
 }
 
 DependentScopeDeclRefExpr *
@@ -596,7 +597,7 @@ DependentScopeDeclRefExpr::CreateEmpty(const ASTContext &Context,
   void *Mem = Context.Allocate(Size);
   auto *E = new (Mem) DependentScopeDeclRefExpr(
       QualType(), NestedNameSpecifierLoc(), SourceLocation(),
-      DeclarationNameInfo(), nullptr);
+      DeclarationNameInfo(), nullptr, /*IsPack=*/false);
   E->DependentScopeDeclRefExprBits.HasTemplateKWAndArgsInfo =
       HasTemplateKWAndArgsInfo;
   return E;
@@ -1542,12 +1543,13 @@ CXXDependentScopeMemberExpr::CXXDependentScopeMemberExpr(
     SourceLocation OperatorLoc, NestedNameSpecifierLoc QualifierLoc,
     SourceLocation TemplateKWLoc, NamedDecl *FirstQualifierFoundInScope,
     DeclarationNameInfo MemberNameInfo,
-    const TemplateArgumentListInfo *TemplateArgs)
+    const TemplateArgumentListInfo *TemplateArgs, bool IsPack)
     : Expr(CXXDependentScopeMemberExprClass, Ctx.DependentTy, VK_LValue,
            OK_Ordinary),
       Base(Base), BaseType(BaseType), QualifierLoc(QualifierLoc),
       MemberNameInfo(MemberNameInfo) {
   CXXDependentScopeMemberExprBits.IsArrow = IsArrow;
+  CXXDependentScopeMemberExprBits.IsPack = IsPack;
   CXXDependentScopeMemberExprBits.HasTemplateKWAndArgsInfo =
       (TemplateArgs != nullptr) || TemplateKWLoc.isValid();
   CXXDependentScopeMemberExprBits.HasFirstQualifierFoundInScope =
@@ -1572,6 +1574,7 @@ CXXDependentScopeMemberExpr::CXXDependentScopeMemberExpr(
     EmptyShell Empty, bool HasTemplateKWAndArgsInfo,
     bool HasFirstQualifierFoundInScope)
     : Expr(CXXDependentScopeMemberExprClass, Empty) {
+  CXXDependentScopeMemberExprBits.IsPack = false;
   CXXDependentScopeMemberExprBits.HasTemplateKWAndArgsInfo =
       HasTemplateKWAndArgsInfo;
   CXXDependentScopeMemberExprBits.HasFirstQualifierFoundInScope =
@@ -1583,7 +1586,7 @@ CXXDependentScopeMemberExpr *CXXDependentScopeMemberExpr::Create(
     SourceLocation OperatorLoc, NestedNameSpecifierLoc QualifierLoc,
     SourceLocation TemplateKWLoc, NamedDecl *FirstQualifierFoundInScope,
     DeclarationNameInfo MemberNameInfo,
-    const TemplateArgumentListInfo *TemplateArgs) {
+    const TemplateArgumentListInfo *TemplateArgs, bool IsPack) {
   bool HasTemplateKWAndArgsInfo =
       (TemplateArgs != nullptr) || TemplateKWLoc.isValid();
   unsigned NumTemplateArgs = TemplateArgs ? TemplateArgs->size() : 0;
@@ -1596,7 +1599,7 @@ CXXDependentScopeMemberExpr *CXXDependentScopeMemberExpr::Create(
   void *Mem = Ctx.Allocate(Size, alignof(CXXDependentScopeMemberExpr));
   return new (Mem) CXXDependentScopeMemberExpr(
       Ctx, Base, BaseType, IsArrow, OperatorLoc, QualifierLoc, TemplateKWLoc,
-      FirstQualifierFoundInScope, MemberNameInfo, TemplateArgs);
+      FirstQualifierFoundInScope, MemberNameInfo, TemplateArgs, IsPack);
 }
 
 CXXDependentScopeMemberExpr *CXXDependentScopeMemberExpr::CreateEmpty(
@@ -1783,7 +1786,10 @@ NamedDecl *PackIndexingExpr::getPackDecl() const {
   }
   if (auto *M = dyn_cast<MemberExpr>(getPackIdExpression()))
     return M->getMemberDecl();
-  assert(false && "invalid declaration kind in pack indexing expression");
+  // `obj. ...name` and `T::...name` do not name their declaration yet.
+  assert((isa<CXXDependentScopeMemberExpr, DependentScopeDeclRefExpr>(
+             getPackIdExpression())) &&
+         "invalid declaration kind in pack indexing expression");
   return nullptr;
 }
 

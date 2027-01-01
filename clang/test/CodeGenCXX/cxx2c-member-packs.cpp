@@ -17,6 +17,10 @@ struct Variant {
 // CHECK-DAG: %struct.Tuple = type { i8, i32, double }
 // CHECK-DAG: %struct.Variant = type { %union.anon, i32 }
 // CHECK-DAG: %union.anon = type { double }
+// CHECK-DAG: @_ZN7StaticsIJiiEE6vals.0E = linkonce_odr global i32 4, comdat
+// CHECK-DAG: @_ZN7StaticsIJiiEE6vals.1E = linkonce_odr global i32 4, comdat
+// CHECK-DAG: @_ZN9OutOfLineIJciEE6muts.0E = linkonce_odr global i8 10, comdat
+// CHECK-DAG: @_ZN9OutOfLineIJciEE6muts.1E = linkonce_odr global i32 40, comdat
 
 Tuple<char, int, double> t('a', 2, 3.0);
 Variant<int, double> v;
@@ -40,3 +44,22 @@ double asDouble() { return v.asDouble(); }
 // CHECK:         store i32 %{{.*}}, ptr %[[E1]]
 // CHECK:         %[[E2:.*]] = getelementptr inbounds nuw %struct.Tuple, ptr %{{.*}}, i32 0, i32 2
 // CHECK:         store double %{{.*}}, ptr %[[E2]]
+
+// The elements of a static data member pack are distinct variables; their
+// names are mangled with their position.
+template <typename... T>
+struct Statics {
+  static inline T... vals = T(sizeof(T));
+};
+
+const int *firstStatic() { return &Statics<int, int>::vals...[0]; }
+const int *secondStatic() { return &Statics<int, int>::vals...[1]; }
+
+template <typename... T>
+struct OutOfLine {
+  static T... muts;
+};
+template <typename... T> T... OutOfLine<T...>::muts = T(10 * sizeof(T));
+
+char *firstOutOfLine() { return &OutOfLine<char, int>::muts...[0]; }
+int *secondOutOfLine() { return &OutOfLine<char, int>::muts...[1]; }

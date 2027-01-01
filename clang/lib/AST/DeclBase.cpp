@@ -955,7 +955,7 @@ unsigned Decl::getIdentifierNamespaceForKind(Kind DeclKind) {
 
     case Field:
     case IndirectField:
-    case FieldPack:
+    case MemberPack:
     case ObjCAtDefsField:
     case ObjCIvar:
       return IDNS_Member;

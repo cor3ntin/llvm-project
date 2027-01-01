@@ -6810,6 +6810,20 @@ void Parser::ParseDirectDeclarator(Declarator &D) {
       } else
         D.setEllipsisLoc(EllipsisLoc);
 
+      // The out-of-line definition of a static data member pack names the
+      // member after the ellipsis: 'T... S<T...>::vals'.
+      if (getLangOpts().CPlusPlus26 &&
+          D.getContext() == DeclaratorContext::File) {
+        ParseOptionalCXXScopeSpecifier(D.getCXXScopeSpec(),
+                                       /*ObjectType=*/nullptr,
+                                       /*ObjectHasErrors=*/false,
+                                       /*EnteringContext=*/true);
+        if (D.getCXXScopeSpec().isValid() &&
+            Actions.ShouldEnterDeclaratorScope(getCurScope(),
+                                               D.getCXXScopeSpec()))
+          DeclScopeObj.EnterDeclaratorScope();
+      }
+
       // The ellipsis can't be followed by a parenthesized declarator. We
       // check for that in ParseParenDeclarator, after we have disambiguated
       // the l_paren token.

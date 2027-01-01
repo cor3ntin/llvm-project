@@ -1975,7 +1975,8 @@ void TextNodeDumper::VisitSizeOfPackExpr(const SizeOfPackExpr *Node) {
 
 void TextNodeDumper::VisitCXXDependentScopeMemberExpr(
     const CXXDependentScopeMemberExpr *Node) {
-  OS << " " << (Node->isArrow() ? "->" : ".") << Node->getMember();
+  OS << " " << (Node->isArrow() ? "->" : ".") << (Node->isPack() ? " ..." : "")
+     << Node->getMember();
 }
 
 void TextNodeDumper::VisitObjCMessageExpr(const ObjCMessageExpr *Node) {
@@ -2480,7 +2481,7 @@ void TextNodeDumper::VisitIndirectFieldDecl(const IndirectFieldDecl *D) {
     dumpDeclRef(Child);
 }
 
-void TextNodeDumper::VisitFieldPackDecl(const FieldPackDecl *D) {
+void TextNodeDumper::VisitMemberPackDecl(const MemberPackDecl *D) {
   dumpName(D);
   dumpType(D->getType());
 

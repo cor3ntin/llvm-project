@@ -1021,6 +1021,10 @@ protected:
     /// keyword and arguments.
     LLVM_PREFERRED_TYPE(bool)
     unsigned HasTemplateKWAndArgsInfo : 1;
+
+    /// Whether this names a static data member pack, as in `T::...name`.
+    LLVM_PREFERRED_TYPE(bool)
+    unsigned IsPack : 1;
   };
 
   class CXXConstructExprBitfields {
@@ -1094,6 +1098,10 @@ protected:
     /// the trailing objects.
     LLVM_PREFERRED_TYPE(bool)
     unsigned HasFirstQualifierFoundInScope : 1;
+
+    /// Whether this names a member pack, as in `obj. ...name`.
+    LLVM_PREFERRED_TYPE(bool)
+    unsigned IsPack : 1;
 
     /// The location of the '->' or '.' operator.
     SourceLocation OperatorLoc;

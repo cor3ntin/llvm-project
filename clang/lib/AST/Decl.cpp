@@ -1997,8 +1997,10 @@ bool NamedDecl::isCXXInstanceMember() const {
   if (isa<UsingShadowDecl>(D))
     D = cast<UsingShadowDecl>(D)->getTargetDecl();
 
-  if (isa<FieldDecl, IndirectFieldDecl, FieldPackDecl, MSPropertyDecl>(D))
+  if (isa<FieldDecl, IndirectFieldDecl, MSPropertyDecl>(D))
     return true;
+  if (const auto *Pack = dyn_cast<MemberPackDecl>(D))
+    return !Pack->isStaticDataMemberPack();
   if (const auto *MD = dyn_cast_if_present<CXXMethodDecl>(D->getAsFunction()))
     return MD->isInstance();
   return false;
@@ -2192,6 +2194,16 @@ SourceRange VarDecl::getSourceRange() const {
       return SourceRange(getOuterLocStart(), InitEnd);
   }
   return DeclaratorDecl::getSourceRange();
+}
+
+void VarDecl::printName(raw_ostream &OS, const PrintingPolicy &Policy) const {
+  DeclaratorDecl::printName(OS, Policy);
+
+  // The elements of an expanded static data member pack share its name; tell
+  // them apart by their position, as in `vals...[1]`.
+  unsigned Index;
+  if (MemberPackDecl::getPackOfElement(this, Index))
+    OS << "...[" << Index << "]";
 }
 
 template<typename T>
@@ -4938,18 +4950,9 @@ void FieldDecl::printName(raw_ostream &OS, const PrintingPolicy &Policy) const {
 
   // The elements of an expanded member pack share its name; tell them apart
   // by their position, as in `elems...[1]`.
-  if (getIdentifierNamespace() != 0 || !getDeclName())
-    return;
-  for (const NamedDecl *Found : getParent()->lookup(getDeclName())) {
-    const auto *Pack = dyn_cast<FieldPackDecl>(Found);
-    if (!Pack)
-      continue;
-    const auto *It = llvm::find(Pack->expansions(), this);
-    if (It != Pack->expansions().end()) {
-      OS << "...[" << (It - Pack->expansions().begin()) << "]";
-      return;
-    }
-  }
+  unsigned Index;
+  if (MemberPackDecl::getPackOfElement(this, Index))
+    OS << "...[" << Index << "]";
 }
 
 const FieldDecl *FieldDecl::findCountedByField() const {
@@ -5704,9 +5707,16 @@ bool ValueDecl::isParameterPack() const {
 }
 
 bool ValueDecl::isMemberPack() const {
-  if (isa<FieldDecl, IndirectFieldDecl>(this))
+  if (isa<FieldDecl, IndirectFieldDecl>(this) ||
+      (isa<VarDecl>(this) && cast<VarDecl>(this)->isStaticDataMember()))
     return isa_and_nonnull<PackExpansionType>(getType().getTypePtrOrNull());
-  return isa<FieldPackDecl>(this);
+  return isa<MemberPackDecl>(this);
+}
+
+bool ValueDecl::isMemberPackElement() const {
+  // The elements are removed from every identifier namespace.
+  return getIdentifierNamespace() == 0 &&
+         isa<FieldDecl, IndirectFieldDecl, VarDecl>(this);
 }
 
 void ImplicitParamDecl::anchor() {}
@@ -5870,24 +5880,50 @@ bool IndirectFieldDecl::isPack() const {
   return isa_and_nonnull<PackExpansionType>(getType().getTypePtrOrNull());
 }
 
-void FieldPackDecl::anchor() {}
+void MemberPackDecl::anchor() {}
 
-FieldPackDecl *FieldPackDecl::Create(ASTContext &C, DeclContext *DC,
-                                     ValueDecl *InstantiatedFrom,
-                                     ArrayRef<ValueDecl *> Expansions) {
+MemberPackDecl *MemberPackDecl::Create(ASTContext &C, DeclContext *DC,
+                                       ValueDecl *InstantiatedFrom,
+                                       ArrayRef<ValueDecl *> Expansions) {
   size_t Extra = additionalSizeToAlloc<ValueDecl *>(Expansions.size());
-  return new (C, DC, Extra) FieldPackDecl(DC, InstantiatedFrom, Expansions);
+  return new (C, DC, Extra) MemberPackDecl(DC, InstantiatedFrom, Expansions);
 }
 
-FieldPackDecl *FieldPackDecl::CreateDeserialized(ASTContext &C,
-                                                 GlobalDeclID ID,
-                                                 unsigned NumExpansions) {
+MemberPackDecl *MemberPackDecl::CreateDeserialized(ASTContext &C,
+                                                   GlobalDeclID ID,
+                                                   unsigned NumExpansions) {
   size_t Extra = additionalSizeToAlloc<ValueDecl *>(NumExpansions);
-  auto *Result = new (C, ID, Extra) FieldPackDecl(nullptr, nullptr, {});
+  auto *Result = new (C, ID, Extra) MemberPackDecl(nullptr, nullptr, {});
   Result->NumExpansions = NumExpansions;
   std::uninitialized_fill_n(Result->getTrailingObjects(), NumExpansions,
                             nullptr);
   return Result;
+}
+
+ValueDecl *MemberPackDecl::getPattern() const {
+  ValueDecl *D = InstantiatedFrom;
+  while (auto *Pack = dyn_cast<MemberPackDecl>(D))
+    D = Pack->InstantiatedFrom;
+  return D;
+}
+
+MemberPackDecl *MemberPackDecl::getPackOfElement(const ValueDecl *D,
+                                                 unsigned &Index) {
+  if (!D->isMemberPackElement())
+    return nullptr;
+  for (NamedDecl *Found : D->getDeclContext()->lookup(D->getDeclName())) {
+    auto *Pack = dyn_cast<MemberPackDecl>(Found);
+    if (!Pack)
+      continue;
+    const auto *It = llvm::find_if(Pack->expansions(), [&](ValueDecl *E) {
+      return E->getCanonicalDecl() == D->getCanonicalDecl();
+    });
+    if (It != Pack->expansions().end()) {
+      Index = It - Pack->expansions().begin();
+      return Pack;
+    }
+  }
+  return nullptr;
 }
 
 SourceRange EnumConstantDecl::getSourceRange() const {

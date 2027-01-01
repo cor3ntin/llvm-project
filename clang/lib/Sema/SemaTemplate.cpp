@@ -782,11 +782,10 @@ Sema::ActOnDependentIdExpression(const CXXScopeSpec &SS,
   return BuildDependentDeclRefExpr(SS, TemplateKWLoc, NameInfo, TemplateArgs);
 }
 
-ExprResult
-Sema::BuildDependentDeclRefExpr(const CXXScopeSpec &SS,
-                                SourceLocation TemplateKWLoc,
-                                const DeclarationNameInfo &NameInfo,
-                                const TemplateArgumentListInfo *TemplateArgs) {
+ExprResult Sema::BuildDependentDeclRefExpr(
+    const CXXScopeSpec &SS, SourceLocation TemplateKWLoc,
+    const DeclarationNameInfo &NameInfo,
+    const TemplateArgumentListInfo *TemplateArgs, bool IsPack) {
   // DependentScopeDeclRefExpr::Create requires a valid NestedNameSpecifierLoc
   if (!SS.isValid())
     return CreateRecoveryExpr(
@@ -795,7 +794,7 @@ Sema::BuildDependentDeclRefExpr(const CXXScopeSpec &SS,
 
   return DependentScopeDeclRefExpr::Create(
       Context, SS.getWithLocInContext(Context), TemplateKWLoc, NameInfo,
-      TemplateArgs);
+      TemplateArgs, IsPack);
 }
 
 ExprResult

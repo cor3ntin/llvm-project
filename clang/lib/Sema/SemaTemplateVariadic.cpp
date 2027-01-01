@@ -52,7 +52,7 @@ class CollectUnexpandedParameterPacksVisitor
         if (FTD && FTD->getTemplateParameters()->getDepth() >= DepthLimit)
           return;
       } else if (isa<TypeAliasDecl, TypeAliasPackDecl, FieldDecl,
-                     IndirectFieldDecl, FieldPackDecl>(ND)) {
+                     IndirectFieldDecl, MemberPackDecl>(ND)) {
         // Alias packs and member packs are not template parameters, so they
         // have no depth to compare against the limit.
       } else if (ND->isTemplateParameterPack() &&
@@ -66,6 +66,15 @@ class CollectUnexpandedParameterPacksVisitor
     void addUnexpanded(const DependentNameType *T,
                        SourceLocation Loc = SourceLocation()) {
       Unexpanded.push_back({T, Loc});
+    }
+
+    void addUnexpanded(const CXXDependentScopeMemberExpr *E,
+                       SourceLocation Loc) {
+      Unexpanded.push_back({E, Loc});
+    }
+
+    void addUnexpanded(const DependentScopeDeclRefExpr *E, SourceLocation Loc) {
+      Unexpanded.push_back({E, Loc});
     }
 
     void addUnexpanded(const TemplateTypeParmType *T,
@@ -191,6 +200,25 @@ class CollectUnexpandedParameterPacksVisitor
     bool VisitMemberExpr(MemberExpr *E) override {
       if (E->getMemberDecl()->isMemberPack())
         addUnexpanded(E->getMemberDecl(), E->getMemberLoc());
+
+      return true;
+    }
+
+    /// Record occurrences of `obj. ...name`, which names a member pack whose
+    /// declaration is not known yet.
+    bool
+    VisitCXXDependentScopeMemberExpr(CXXDependentScopeMemberExpr *E) override {
+      if (E->isPack())
+        addUnexpanded(E, E->getMemberLoc());
+
+      return true;
+    }
+
+    /// Record occurrences of `T::...name`, which names a static data member
+    /// pack whose declaration is not known yet.
+    bool VisitDependentScopeDeclRefExpr(DependentScopeDeclRefExpr *E) override {
+      if (E->isPack())
+        addUnexpanded(E, E->getLocation());
 
       return true;
     }
@@ -529,7 +557,10 @@ Sema::DiagnoseUnexpandedParameterPacks(SourceLocation Loc,
           auto *TTPD = dyn_cast<TemplateTypeParmDecl>(LocalPack);
           return TTPD && TTPD->getTypeForDecl() == TTPT;
         }
-        return declaresSameEntity(cast<NamedDecl *>(Pack.first), LocalPack);
+        // Packs named through a dependent qualifier or object, as in
+        // `T::...name`, are not declared in the lambda.
+        auto *ND = dyn_cast<NamedDecl *>(Pack.first);
+        return ND && declaresSameEntity(ND, LocalPack);
       };
       if (llvm::any_of(CSI->LocalPacks, DeclaresThisPack))
         ParamPackReferences.push_back(Pack);
@@ -585,6 +616,12 @@ Sema::DiagnoseUnexpandedParameterPacks(SourceLocation Loc,
     else if (const auto *DNT =
                  dyn_cast<const DependentNameType *>(Unexpanded[I].first))
       Name = const_cast<IdentifierInfo *>(DNT->getIdentifier());
+    else if (const auto *ME = dyn_cast<const CXXDependentScopeMemberExpr *>(
+                 Unexpanded[I].first))
+      Name = ME->getMember().getAsIdentifierInfo();
+    else if (const auto *DRE = dyn_cast<const DependentScopeDeclRefExpr *>(
+                 Unexpanded[I].first))
+      Name = DRE->getDeclName().getAsIdentifierInfo();
 
     if (Name && NamesKnown.insert(Name).second)
       Names.push_back(Name);
@@ -1008,6 +1045,9 @@ resolveDependentAliasPack(Sema &S, const DependentNameType *T,
     return nullptr;
 
   // Substitute without selecting an expansion, so that we see the whole pack.
+  // A failure is diagnosed when the pattern itself is substituted, and makes
+  // a constraint unsatisfied rather than ill-formed.
+  Sema::SFINAETrap Trap(S);
   Sema::ArgPackSubstIndexRAII SubstIndex(S, std::nullopt);
   TypeSourceInfo *Pattern =
       S.Context.getTrivialTypeSourceInfo(QualType(T, 0), Loc);
@@ -1024,20 +1064,76 @@ resolveDependentAliasPack(Sema &S, const DependentNameType *T,
   return findInstantiatedAliasPack(S, Pack, TemplateArgs);
 }
 
-/// Map a member pack declared in a class template to the \c FieldPackDecl it
+/// Map a member pack declared in a class template to the \c MemberPackDecl it
 /// was expanded into when the class was instantiated, so that its size is
 /// known.
 ///
 /// Returns null if the enclosing class has not been instantiated, or if the
 /// member pack could not be expanded there.
-static FieldPackDecl *
-findInstantiatedFieldPack(Sema &S, ValueDecl *D,
-                          const MultiLevelTemplateArgumentList &TemplateArgs) {
-  if (auto *Pack = dyn_cast<FieldPackDecl>(D))
+static MemberPackDecl *
+findInstantiatedMemberPack(Sema &S, ValueDecl *D,
+                           const MultiLevelTemplateArgumentList &TemplateArgs) {
+  if (auto *Pack = dyn_cast<MemberPackDecl>(D))
     return Pack;
   Sema::ArgPackSubstIndexRAII SubstIndex(S, std::nullopt);
-  return dyn_cast_or_null<FieldPackDecl>(
+  return dyn_cast_or_null<MemberPackDecl>(
       S.FindInstantiatedDecl(D->getLocation(), D, TemplateArgs));
+}
+
+/// Look up the expanded member pack named \p NameInfo in \p Class, if that
+/// class has been instantiated.
+static MemberPackDecl *lookupMemberPack(Sema &S, QualType Class,
+                                        const DeclarationNameInfo &NameInfo) {
+  auto *RD = Class->getAsCXXRecordDecl();
+  if (!RD)
+    return nullptr;
+  if (!Class->isDependentType() && !S.isCompleteType(NameInfo.getLoc(), Class))
+    return nullptr;
+  if (!RD->hasDefinition())
+    return nullptr;
+  LookupResult R(S, NameInfo, Sema::LookupMemberName);
+  S.LookupQualifiedName(R, RD);
+  return R.getAsSingle<MemberPackDecl>();
+}
+
+/// `obj. ...name` does not name its member pack until the type of `obj` has
+/// been substituted. Substitute it, without substituting `obj` itself, so
+/// that the caller can tell how many elements the pack has.
+static MemberPackDecl *
+resolveDependentMemberPack(Sema &S, const CXXDependentScopeMemberExpr *E,
+                           const MultiLevelTemplateArgumentList &TemplateArgs) {
+  // As for alias packs, a failure is diagnosed when the pattern itself is
+  // substituted.
+  Sema::SFINAETrap Trap(S);
+  Sema::ArgPackSubstIndexRAII SubstIndex(S, std::nullopt);
+  QualType Class = S.SubstType(E->getBaseType(), TemplateArgs,
+                               E->getMemberLoc(), DeclarationName());
+  if (Class.isNull())
+    return nullptr;
+  if (E->isArrow()) {
+    const auto *Ptr = Class->getAs<PointerType>();
+    if (!Ptr)
+      return nullptr;
+    Class = Ptr->getPointeeType();
+  }
+  return lookupMemberPack(S, Class, E->getMemberNameInfo());
+}
+
+/// Likewise, `T::...name` does not name its static data member pack until
+/// `T` has been substituted.
+static MemberPackDecl *
+resolveDependentMemberPack(Sema &S, const DependentScopeDeclRefExpr *E,
+                           const MultiLevelTemplateArgumentList &TemplateArgs) {
+  Sema::SFINAETrap Trap(S);
+  Sema::ArgPackSubstIndexRAII SubstIndex(S, std::nullopt);
+  NestedNameSpecifierLoc Qualifier =
+      S.SubstNestedNameSpecifierLoc(E->getQualifierLoc(), TemplateArgs);
+  if (!Qualifier || Qualifier.getNestedNameSpecifier().getKind() !=
+                        NestedNameSpecifier::Kind::Type)
+    return nullptr;
+  return lookupMemberPack(
+      S, QualType(Qualifier.getNestedNameSpecifier().getAsType(), 0),
+      E->getNameInfo());
 }
 
 bool Sema::CheckParameterPacksForExpansion(
@@ -1090,8 +1186,28 @@ bool Sema::CheckParameterPacksForExpansion(
                Member && Member->isMemberPack()) {
       // Likewise, a member pack only knows its size once the class that
       // declares it has been instantiated.
-      if (FieldPackDecl *Pack =
-              findInstantiatedFieldPack(*this, Member, TemplateArgs)) {
+      if (MemberPackDecl *Pack =
+              findInstantiatedMemberPack(*this, Member, TemplateArgs)) {
+        ParmPack.first = Pack;
+      } else {
+        ShouldExpand = false;
+        continue;
+      }
+    } else if (auto *ME = dyn_cast<const CXXDependentScopeMemberExpr *>(
+                   ParmPack.first)) {
+      // `obj. ...name` and `T::...name` do not even name their declaration
+      // until the type of the object, or the qualifier, has been substituted.
+      if (MemberPackDecl *Pack =
+              resolveDependentMemberPack(*this, ME, TemplateArgs)) {
+        ParmPack.first = Pack;
+      } else {
+        ShouldExpand = false;
+        continue;
+      }
+    } else if (auto *DRE = dyn_cast<const DependentScopeDeclRefExpr *>(
+                   ParmPack.first)) {
+      if (MemberPackDecl *Pack =
+              resolveDependentMemberPack(*this, DRE, TemplateArgs)) {
         ParmPack.first = Pack;
       } else {
         ShouldExpand = false;
@@ -1128,7 +1244,7 @@ bool Sema::CheckParameterPacksForExpansion(
       // An alias pack that has been expanded already knows its size.
       Name = Alias->getIdentifier();
       NumPrecomputedArguments = Alias->expansions().size();
-    } else if (auto *Member = dyn_cast_if_present<FieldPackDecl>(
+    } else if (auto *Member = dyn_cast_if_present<MemberPackDecl>(
                    dyn_cast<NamedDecl *>(ParmPack.first))) {
       Name = Member->getIdentifier();
       NumPrecomputedArguments = Member->expansions().size();
@@ -1338,8 +1454,10 @@ UnsignedOrNone Sema::getNumArgumentsInExpansionFromUnexpanded(
              "inconsistent pack sizes");
       Result = PST->getNumArgs();
       continue;
-    } else if (dyn_cast<const DependentNameType *>(Unexpanded[I].first)) {
-      // The alias pack this names is not known yet.
+    } else if (isa<const DependentNameType *,
+                   const CXXDependentScopeMemberExpr *,
+                   const DependentScopeDeclRefExpr *>(Unexpanded[I].first)) {
+      // The alias or member pack this names is not known yet.
       return std::nullopt;
     } else if (auto *Alias = dyn_cast_if_present<TypeAliasPackDecl>(
                    dyn_cast<NamedDecl *>(Unexpanded[I].first))) {
@@ -1352,7 +1470,7 @@ UnsignedOrNone Sema::getNumArgumentsInExpansionFromUnexpanded(
                Alias && Alias->isPack()) {
       // Not expanded yet; we're not ready to expand this pack.
       return std::nullopt;
-    } else if (auto *Member = dyn_cast_if_present<FieldPackDecl>(
+    } else if (auto *Member = dyn_cast_if_present<MemberPackDecl>(
                    dyn_cast<NamedDecl *>(Unexpanded[I].first))) {
       unsigned Size = Member->expansions().size();
       assert((!Result || *Result == Size) && "inconsistent pack sizes");
@@ -1613,6 +1731,10 @@ static bool isParameterPack(Expr *PackExpression) {
   }
   if (auto *M = dyn_cast<MemberExpr>(PackExpression))
     return M->getMemberDecl()->isMemberPack();
+  if (auto *M = dyn_cast<CXXDependentScopeMemberExpr>(PackExpression))
+    return M->isPack();
+  if (auto *D = dyn_cast<DependentScopeDeclRefExpr>(PackExpression))
+    return D->isPack();
   return false;
 }
 
@@ -1629,13 +1751,12 @@ ExprResult Sema::ActOnPackIndexingExpr(Scope *S, Expr *PackExpression,
     return ExprError();
   }
 
-  // The member pack of an object whose class has been instantiated already
-  // knows its elements, even outside of a template: name each of them.
+  // A member pack of a class that has been instantiated already knows its
+  // elements, even outside of a template: name each of them.
   SmallVector<Expr *, 4> MemberPackElements;
-  auto *Member = dyn_cast<MemberExpr>(PackExpression);
-  auto *Pack = Member ? dyn_cast<FieldPackDecl>(Member->getMemberDecl())
-                      : nullptr;
-  if (Pack) {
+  MemberPackDecl *Pack = nullptr;
+  if (auto *Member = dyn_cast<MemberExpr>(PackExpression);
+      Member && (Pack = dyn_cast<MemberPackDecl>(Member->getMemberDecl()))) {
     CXXScopeSpec SS;
     SS.Adopt(Member->getQualifierLoc());
     for (ValueDecl *Elem : Pack->expansions()) {
@@ -1648,6 +1769,17 @@ ExprResult Sema::ActOnPackIndexingExpr(Scope *S, Expr *PackExpression,
           /*TemplateKWLoc=*/SourceLocation(),
           /*FirstQualifierInScope=*/nullptr, R, /*TemplateArgs=*/nullptr,
           /*S=*/nullptr);
+      if (E.isInvalid())
+        return ExprError();
+      MemberPackElements.push_back(E.get());
+    }
+  } else if (auto *Ref = dyn_cast<DeclRefExpr>(PackExpression);
+             Ref && (Pack = dyn_cast<MemberPackDecl>(Ref->getDecl()))) {
+    // A static data member pack, as in `S<int, char>::vals...[0]`.
+    CXXScopeSpec SS;
+    SS.Adopt(Ref->getQualifierLoc());
+    for (ValueDecl *Elem : Pack->expansions()) {
+      ExprResult E = BuildDeclarationNameExpr(SS, Ref->getNameInfo(), Elem);
       if (E.isInvalid())
         return ExprError();
       MemberPackElements.push_back(E.get());

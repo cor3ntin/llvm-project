@@ -2208,6 +2208,7 @@ void ASTStmtWriter::VisitCXXDependentScopeMemberExpr(
   }
 
   CurrentPackingBits.addBit(E->isArrow());
+  CurrentPackingBits.addBit(E->isPack());
 
   Record.AddTypeRef(E->getBaseType());
   Record.AddNestedNameSpecifierLoc(E->getQualifierLoc());
@@ -2241,6 +2242,7 @@ ASTStmtWriter::VisitDependentScopeDeclRefExpr(DependentScopeDeclRefExpr *E) {
     AddTemplateKWAndArgsInfo(ArgInfo,
                              E->getTrailingObjects<TemplateArgumentLoc>());
   }
+  CurrentPackingBits.addBit(E->isPack());
 
   Record.AddNestedNameSpecifierLoc(E->getQualifierLoc());
   Record.AddDeclarationNameInfo(E->NameInfo);

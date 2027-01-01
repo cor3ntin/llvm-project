@@ -670,7 +670,9 @@ enum class TemplateSubstitutionKind : char {
                             RewriteKind RK = RewriteKind::None);
     Decl *VisitDecl(Decl *D);
     Decl *VisitVarDecl(VarDecl *D, bool InstantiatingVarTemplate,
-                       ArrayRef<BindingDecl *> *Bindings = nullptr);
+                       ArrayRef<BindingDecl *> *Bindings = nullptr,
+                       TypeLoc PackElementTL = TypeLoc());
+    Decl *InstantiateStaticMemberPack(VarDecl *D);
     Decl *VisitBaseUsingDecls(BaseUsingDecl *D, BaseUsingDecl *Inst,
                               LookupResult *Lookup);
 
@@ -752,7 +754,7 @@ enum class TemplateSubstitutionKind : char {
     Decl *InstantiateFieldPack(FieldDecl *D);
     Decl *InstantiateIndirectFieldPack(IndirectFieldDecl *D,
                                        ArrayRef<NamedDecl *> Chain,
-                                       FieldPackDecl *Pack);
+                                       MemberPackDecl *Pack);
     Decl *InstantiateTypeAliasTemplateDecl(TypeAliasTemplateDecl *D);
     ClassTemplatePartialSpecializationDecl *
     InstantiateClassTemplatePartialSpecialization(

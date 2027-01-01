@@ -1888,17 +1888,86 @@ Decl *TemplateDeclInstantiator::VisitDecompositionDecl(DecompositionDecl *D) {
 }
 
 Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D) {
+  // The elements of an expanded member pack are instantiated along with the
+  // MemberPackDecl that collects them.
+  if (D->isMemberPackElement())
+    return nullptr;
+  if (D->isMemberPack()) {
+    if (!D->isOutOfLine())
+      return InstantiateStaticMemberPack(D);
+    // The out-of-line definition of a static data member pack is instantiated
+    // as the definition of the element selected by the caller.
+    assert(SemaRef.ArgPackSubstIndex && "which element is being defined?");
+    return VisitVarDecl(D, /*InstantiatingVarTemplate=*/false,
+                        /*Bindings=*/nullptr,
+                        D->getTypeSourceInfo()
+                            ->getTypeLoc()
+                            .castAs<PackExpansionTypeLoc>()
+                            .getPatternLoc());
+  }
   return VisitVarDecl(D, /*InstantiatingVarTemplate=*/false);
+}
+
+/// Instantiate a static data member pack, declaring one static data member
+/// per element of the packs its type expands, hidden from name lookup, and
+/// collecting them into a \c MemberPackDecl.
+Decl *TemplateDeclInstantiator::InstantiateStaticMemberPack(VarDecl *D) {
+  auto ExpansionTL =
+      D->getTypeSourceInfo()->getTypeLoc().castAs<PackExpansionTypeLoc>();
+  TypeLoc PatternTL = ExpansionTL.getPatternLoc();
+
+  SmallVector<UnexpandedParameterPack, 2> Unexpanded;
+  SemaRef.collectUnexpandedParameterPacks(PatternTL, Unexpanded);
+  bool Expand = true;
+  bool RetainExpansion = false;
+  UnsignedOrNone NumExpansions = std::nullopt;
+  if (SemaRef.CheckParameterPacksForExpansion(
+          ExpansionTL.getEllipsisLoc(), PatternTL.getSourceRange(), Unexpanded,
+          TemplateArgs, /*FailOnPackProducingTemplates=*/true, Expand,
+          RetainExpansion, NumExpansions))
+    return nullptr;
+  assert(!RetainExpansion &&
+         "should never need to retain an expansion for a member pack");
+
+  if (!Expand) {
+    // We don't know the size of the pack yet. Substitute into the pattern and
+    // keep this a member pack.
+    Sema::ArgPackSubstIndexRAII SubstIndex(SemaRef, std::nullopt);
+    return VisitVarDecl(D, /*InstantiatingVarTemplate=*/false);
+  }
+
+  SmallVector<ValueDecl *, 8> Expansions;
+  for (unsigned I = 0; I != *NumExpansions; ++I) {
+    Sema::ArgPackSubstIndexRAII SubstIndex(SemaRef, I);
+    auto *Elem = cast_or_null<VarDecl>(
+        VisitVarDecl(D, /*InstantiatingVarTemplate=*/false,
+                     /*Bindings=*/nullptr, PatternTL));
+    if (!Elem)
+      return nullptr;
+    Expansions.push_back(Elem);
+  }
+
+  auto *Pack = MemberPackDecl::Create(SemaRef.Context, Owner, D, Expansions);
+  Pack->setImplicit(D->isImplicit());
+  Pack->setAccess(D->getAccess());
+  Owner->addDecl(Pack);
+  return Pack;
 }
 
 Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
                                              bool InstantiatingVarTemplate,
-                                             ArrayRef<BindingDecl*> *Bindings) {
+                                             ArrayRef<BindingDecl *> *Bindings,
+                                             TypeLoc PackElementTL) {
 
-  // Do substitution on the type of the declaration
-  TypeSourceInfo *TSI = SemaRef.SubstType(
-      D->getTypeSourceInfo(), TemplateArgs, D->getTypeSpecStartLoc(),
-      D->getDeclName(), /*AllowDeducedTST*/ true);
+  // Do substitution on the type of the declaration, or, for an element of a
+  // static data member pack, on the pattern of that type.
+  TypeSourceInfo *TSI =
+      PackElementTL
+          ? SemaRef.SubstType(PackElementTL, TemplateArgs,
+                              D->getTypeSpecStartLoc(), D->getDeclName())
+          : SemaRef.SubstType(D->getTypeSourceInfo(), TemplateArgs,
+                              D->getTypeSpecStartLoc(), D->getDeclName(),
+                              /*AllowDeducedTST*/ true);
   bool Invalid = false;
   if (!TSI) {
     if (!InstantiatingVarTemplate)
@@ -1928,6 +1997,11 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
     Var = VarDecl::Create(SemaRef.Context, DC, D->getInnerLocStart(),
                           D->getLocation(), D->getIdentifier(), TSI->getType(),
                           TSI, D->getStorageClass());
+
+  // The elements of a member pack are only reachable through the
+  // MemberPackDecl that collects them.
+  if (PackElementTL)
+    Var->setHiddenFromNameLookup();
 
   // In ARC, infer 'retaining' for variables of retainable type.
   if (SemaRef.getLangOpts().ObjCAutoRefCount &&
@@ -1996,8 +2070,8 @@ Decl *TemplateDeclInstantiator::VisitAccessSpecDecl(AccessSpecDecl *D) {
 
 Decl *TemplateDeclInstantiator::VisitFieldDecl(FieldDecl *D) {
   // The elements of an expanded member pack are instantiated along with the
-  // FieldPackDecl that collects them.
-  if (D->getIdentifierNamespace() == 0)
+  // MemberPackDecl that collects them.
+  if (D->isMemberPackElement())
     return nullptr;
   if (D->isPack())
     return InstantiateFieldPack(D);
@@ -2007,7 +2081,7 @@ Decl *TemplateDeclInstantiator::VisitFieldDecl(FieldDecl *D) {
 
 /// Instantiate a member pack, substituting its type once per element of the
 /// packs it expands. Each substitution declares a non-static data member,
-/// hidden from name lookup, and they are collected into a \c FieldPackDecl.
+/// hidden from name lookup, and they are collected into a \c MemberPackDecl.
 Decl *TemplateDeclInstantiator::InstantiateFieldPack(FieldDecl *D) {
   assert(D->isPack() && "expected a member pack");
   auto ExpansionTL =
@@ -2047,7 +2121,7 @@ Decl *TemplateDeclInstantiator::InstantiateFieldPack(FieldDecl *D) {
     Expansions.push_back(Elem);
   }
 
-  auto *Pack = FieldPackDecl::Create(SemaRef.Context, Owner, D, Expansions);
+  auto *Pack = MemberPackDecl::Create(SemaRef.Context, Owner, D, Expansions);
   Pack->setImplicit(D->isImplicit());
   Pack->setAccess(D->getAccess());
   Owner->addDecl(Pack);
@@ -2058,7 +2132,7 @@ Decl *TemplateDeclInstantiator::InstantiateFieldPack(FieldDecl *D) {
   return Pack;
 }
 
-Decl *TemplateDeclInstantiator::VisitFieldPackDecl(FieldPackDecl *D) {
+Decl *TemplateDeclInstantiator::VisitMemberPackDecl(MemberPackDecl *D) {
   // The class holding this pack is instantiated again, as happens for a local
   // class in a generic lambda. The elements are already expanded; instantiate
   // each of them into the new class.
@@ -2069,6 +2143,10 @@ Decl *TemplateDeclInstantiator::VisitFieldPackDecl(FieldPackDecl *D) {
       New = InstantiateField(OldField,
                              OldField->getTypeSourceInfo()->getTypeLoc(),
                              /*IsPackElement=*/true);
+    } else if (auto *OldVar = dyn_cast<VarDecl>(Old)) {
+      New = cast_or_null<VarDecl>(VisitVarDecl(
+          OldVar, /*InstantiatingVarTemplate=*/false,
+          /*Bindings=*/nullptr, OldVar->getTypeSourceInfo()->getTypeLoc()));
     } else {
       auto *OldIndirect = cast<IndirectFieldDecl>(Old);
       SmallVector<NamedDecl *, 4> Chain;
@@ -2096,7 +2174,7 @@ Decl *TemplateDeclInstantiator::VisitFieldPackDecl(FieldPackDecl *D) {
     Expansions.push_back(New);
   }
 
-  auto *Pack = FieldPackDecl::Create(SemaRef.Context, Owner, D, Expansions);
+  auto *Pack = MemberPackDecl::Create(SemaRef.Context, Owner, D, Expansions);
   Pack->setImplicit(D->isImplicit());
   Pack->setAccess(D->getAccess());
   Owner->addDecl(Pack);
@@ -2244,8 +2322,8 @@ Decl *TemplateDeclInstantiator::VisitMSPropertyDecl(MSPropertyDecl *D) {
 
 Decl *TemplateDeclInstantiator::VisitIndirectFieldDecl(IndirectFieldDecl *D) {
   // The elements of an expanded member pack are instantiated along with the
-  // FieldPackDecl that collects them.
-  if (D->getIdentifierNamespace() == 0)
+  // MemberPackDecl that collects them.
+  if (D->isMemberPackElement())
     return nullptr;
 
   NamedDecl **NamedChain =
@@ -2262,7 +2340,7 @@ Decl *TemplateDeclInstantiator::VisitIndirectFieldDecl(IndirectFieldDecl *D) {
   }
 
   // The member pack this injects has been expanded in the anonymous union.
-  if (auto *Pack = dyn_cast<FieldPackDecl>(NamedChain[i - 1]))
+  if (auto *Pack = dyn_cast<MemberPackDecl>(NamedChain[i - 1]))
     return InstantiateIndirectFieldPack(
         D, {NamedChain, D->getChainingSize()}, Pack);
 
@@ -2281,10 +2359,10 @@ Decl *TemplateDeclInstantiator::VisitIndirectFieldDecl(IndirectFieldDecl *D) {
 }
 
 /// Inject each element of a member pack declared in an anonymous union into
-/// the enclosing class, collecting the injections into a \c FieldPackDecl.
+/// the enclosing class, collecting the injections into a \c MemberPackDecl.
 /// \p Chain is the instantiated chain of \p D, which ends with \p Pack.
 Decl *TemplateDeclInstantiator::InstantiateIndirectFieldPack(
-    IndirectFieldDecl *D, ArrayRef<NamedDecl *> Chain, FieldPackDecl *Pack) {
+    IndirectFieldDecl *D, ArrayRef<NamedDecl *> Chain, MemberPackDecl *Pack) {
   SmallVector<ValueDecl *, 8> Expansions;
   for (ValueDecl *Elem : Pack->expansions()) {
     auto **ElemChain = new (SemaRef.Context) NamedDecl *[Chain.size()];
@@ -2302,7 +2380,7 @@ Decl *TemplateDeclInstantiator::InstantiateIndirectFieldPack(
     Expansions.push_back(IndirectField);
   }
 
-  auto *NewPack = FieldPackDecl::Create(SemaRef.Context, Owner, D, Expansions);
+  auto *NewPack = MemberPackDecl::Create(SemaRef.Context, Owner, D, Expansions);
   NewPack->setImplicit(D->isImplicit());
   NewPack->setAccess(D->getAccess());
   Owner->addDecl(NewPack);
@@ -6801,6 +6879,16 @@ void Sema::BuildVariableInstantiation(
   } else if (!isa<VarTemplateSpecializationDecl>(NewVar) &&
              OldVar->hasLinkage()) {
     LookupQualifiedName(Previous, NewVar->getDeclContext(), false);
+    // The out-of-line definition of an element of a static data member pack
+    // redeclares that element, which is hidden behind the pack.
+    if (auto *Pack = Previous.getAsSingle<MemberPackDecl>();
+        Pack && NewVar->isMemberPackElement()) {
+      assert(ArgPackSubstIndex &&
+             *ArgPackSubstIndex < Pack->expansions().size());
+      Previous.clear();
+      Previous.addDecl(Pack->expansions()[*ArgPackSubstIndex]);
+      Previous.resolveKind();
+    }
   } else if (PrevDeclForVarTemplateSpecialization) {
     Previous.addDecl(PrevDeclForVarTemplateSpecialization);
   }
@@ -6895,6 +6983,15 @@ void Sema::InstantiateVariableInitializer(
   currentEvaluationContext().DeclForInitializer = Var;
 
   if (OldVar->getInit()) {
+    // The initializer of a static data member pack is substituted for each of
+    // its elements; select the element being initialized. This is already done
+    // while the pack is being expanded, before its MemberPackDecl exists.
+    std::optional<ArgPackSubstIndexRAII> SubstIndex;
+    unsigned ElementIndex;
+    if (OldVar->isMemberPack() &&
+        MemberPackDecl::getPackOfElement(Var, ElementIndex))
+      SubstIndex.emplace(*this, ElementIndex);
+
     // Instantiate the initializer.
     ExprResult Init =
         SubstInitializer(OldVar->getInit(), TemplateArgs,
@@ -7112,6 +7209,12 @@ void Sema::InstantiateVariableDefinition(SourceLocation PointOfInstantiation,
     // provided inside the class.
     InstantiateVariableInitializer(Var, Def, TemplateArgs);
   } else if (!VarSpec) {
+    // The out-of-line definition of a static data member pack is substituted
+    // for the element being defined.
+    std::optional<ArgPackSubstIndexRAII> SubstIndex;
+    unsigned ElementIndex;
+    if (MemberPackDecl::getPackOfElement(Var, ElementIndex))
+      SubstIndex.emplace(*this, ElementIndex);
     Var = cast_or_null<VarDecl>(SubstDecl(Def, Var->getDeclContext(),
                                           TemplateArgs));
   } else if (Var->isStaticDataMember() &&
@@ -7270,8 +7373,8 @@ Sema::InstantiateMemInitializers(CXXConstructorDecl *New,
       }
       assert(ShouldExpand && "Partial instantiation of member initializer?");
 
-      auto *Pack = cast_or_null<FieldPackDecl>(
-          FindInstantiatedDecl(Init->getMemberLocation(), Member, TemplateArgs));
+      auto *Pack = cast_or_null<MemberPackDecl>(FindInstantiatedDecl(
+          Init->getMemberLocation(), Member, TemplateArgs));
       if (!Pack) {
         AnyErrors = true;
         New->setInvalidDecl();
@@ -7520,9 +7623,9 @@ static bool isInstantiationOf(ASTContext &Ctx, NamedDecl *D, Decl *Other) {
     return isa<TypeAliasDecl, TypeAliasPackDecl>(Other) &&
            Alias->getDeclName() == cast<NamedDecl>(Other)->getDeclName();
 
-  // Likewise, a member pack instantiates to a FieldPackDecl, unless it could
+  // Likewise, a member pack instantiates to a MemberPackDecl, unless it could
   // not be expanded.
-  if (isa<FieldPackDecl>(Other))
+  if (isa<MemberPackDecl>(Other))
     return isa<ValueDecl>(D) && cast<ValueDecl>(D)->isMemberPack() &&
            D->getDeclName() == cast<NamedDecl>(Other)->getDeclName();
 
@@ -7611,20 +7714,16 @@ NamedDecl *Sema::FindInstantiatedDecl(SourceLocation Loc, NamedDecl *D,
   DeclContext *ParentDC = D->getDeclContext();
 
   // The elements of an expanded member pack are hidden from name lookup; find
-  // the instantiation of the FieldPackDecl that collects them instead.
-  if (isa<FieldDecl, IndirectFieldDecl>(D) && D->getIdentifierNamespace() == 0) {
-    for (NamedDecl *Found : ParentDC->lookup(D->getDeclName())) {
-      auto *Pack = dyn_cast<FieldPackDecl>(Found);
-      if (!Pack)
-        continue;
-      const auto *It = llvm::find(Pack->expansions(), D);
-      if (It == Pack->expansions().end())
-        continue;
-      auto *NewPack = dyn_cast_or_null<FieldPackDecl>(FindInstantiatedDecl(
+  // the instantiation of the MemberPackDecl that collects them instead.
+  unsigned ElementIndex;
+  if (auto *Element = dyn_cast<ValueDecl>(D)) {
+    if (MemberPackDecl *Pack =
+            MemberPackDecl::getPackOfElement(Element, ElementIndex)) {
+      auto *NewPack = dyn_cast_or_null<MemberPackDecl>(FindInstantiatedDecl(
           Loc, Pack, TemplateArgs, FindingInstantiatedContext));
       if (!NewPack)
         return nullptr;
-      return NewPack->expansions()[It - Pack->expansions().begin()];
+      return NewPack->expansions()[ElementIndex];
     }
   }
 

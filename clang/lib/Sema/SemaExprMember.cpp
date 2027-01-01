@@ -571,14 +571,11 @@ static Decl *FindGetterSetterNameDecl(const ObjCObjectPointerType *QIdTy,
   return GDecl;
 }
 
-ExprResult
-Sema::ActOnDependentMemberExpr(Expr *BaseExpr, QualType BaseType,
-                               bool IsArrow, SourceLocation OpLoc,
-                               const CXXScopeSpec &SS,
-                               SourceLocation TemplateKWLoc,
-                               NamedDecl *FirstQualifierInScope,
-                               const DeclarationNameInfo &NameInfo,
-                               const TemplateArgumentListInfo *TemplateArgs) {
+ExprResult Sema::ActOnDependentMemberExpr(
+    Expr *BaseExpr, QualType BaseType, bool IsArrow, SourceLocation OpLoc,
+    const CXXScopeSpec &SS, SourceLocation TemplateKWLoc,
+    NamedDecl *FirstQualifierInScope, const DeclarationNameInfo &NameInfo,
+    const TemplateArgumentListInfo *TemplateArgs, bool IsPack) {
   // Even in dependent contexts, try to diagnose base expressions with
   // obviously wrong types, e.g.:
   //
@@ -611,7 +608,7 @@ Sema::ActOnDependentMemberExpr(Expr *BaseExpr, QualType BaseType,
   return CXXDependentScopeMemberExpr::Create(
       Context, BaseExpr, BaseType, IsArrow, OpLoc,
       SS.getWithLocInContext(Context), TemplateKWLoc, FirstQualifierInScope,
-      NameInfo, TemplateArgs);
+      NameInfo, TemplateArgs, IsPack);
 }
 
 /// We know that the given qualified member reference points only to
@@ -703,7 +700,7 @@ ExprResult Sema::BuildMemberReferenceExpr(
     CXXScopeSpec &SS, SourceLocation TemplateKWLoc,
     NamedDecl *FirstQualifierInScope, const DeclarationNameInfo &NameInfo,
     const TemplateArgumentListInfo *TemplateArgs, const Scope *S,
-    ActOnMemberAccessExtraArgs *ExtraArgs) {
+    ActOnMemberAccessExtraArgs *ExtraArgs, bool IsPack) {
   LookupResult R(*this, NameInfo, LookupMemberName);
 
   // Implicit member accesses.
@@ -741,10 +738,9 @@ ExprResult Sema::BuildMemberReferenceExpr(
   if (SS.isInvalid())
     return ExprError();
 
-  return BuildMemberReferenceExpr(Base, BaseType,
-                                  OpLoc, IsArrow, SS, TemplateKWLoc,
-                                  FirstQualifierInScope, R, TemplateArgs, S,
-                                  false, ExtraArgs);
+  return BuildMemberReferenceExpr(Base, BaseType, OpLoc, IsArrow, SS,
+                                  TemplateKWLoc, FirstQualifierInScope, R,
+                                  TemplateArgs, S, false, ExtraArgs, IsPack);
 }
 
 ExprResult
@@ -882,17 +878,13 @@ static bool IsInFnTryBlockHandler(const Scope *S) {
   return false;
 }
 
-ExprResult
-Sema::BuildMemberReferenceExpr(Expr *BaseExpr, QualType BaseExprType,
-                               SourceLocation OpLoc, bool IsArrow,
-                               const CXXScopeSpec &SS,
-                               SourceLocation TemplateKWLoc,
-                               NamedDecl *FirstQualifierInScope,
-                               LookupResult &R,
-                               const TemplateArgumentListInfo *TemplateArgs,
-                               const Scope *S,
-                               bool SuppressQualifierCheck,
-                               ActOnMemberAccessExtraArgs *ExtraArgs) {
+ExprResult Sema::BuildMemberReferenceExpr(
+    Expr *BaseExpr, QualType BaseExprType, SourceLocation OpLoc, bool IsArrow,
+    const CXXScopeSpec &SS, SourceLocation TemplateKWLoc,
+    NamedDecl *FirstQualifierInScope, LookupResult &R,
+    const TemplateArgumentListInfo *TemplateArgs, const Scope *S,
+    bool SuppressQualifierCheck, ActOnMemberAccessExtraArgs *ExtraArgs,
+    bool IsPack) {
   assert(!SS.isInvalid() && "nested-name-specifier cannot be invalid");
   // If the member wasn't found in the current instantiation, or if the
   // arrow operator was used with a dependent non-pointer object expression,
@@ -901,9 +893,9 @@ Sema::BuildMemberReferenceExpr(Expr *BaseExpr, QualType BaseExprType,
       (R.getLookupName().getCXXOverloadedOperator() == OO_Equal &&
        (SS.isSet() ? SS.getScopeRep().isDependent()
                    : BaseExprType->isDependentType())))
-    return ActOnDependentMemberExpr(BaseExpr, BaseExprType, IsArrow, OpLoc, SS,
-                                    TemplateKWLoc, FirstQualifierInScope,
-                                    R.getLookupNameInfo(), TemplateArgs);
+    return ActOnDependentMemberExpr(
+        BaseExpr, BaseExprType, IsArrow, OpLoc, SS, TemplateKWLoc,
+        FirstQualifierInScope, R.getLookupNameInfo(), TemplateArgs, IsPack);
 
   QualType BaseType = BaseExprType;
   if (IsArrow) {
@@ -1015,6 +1007,14 @@ Sema::BuildMemberReferenceExpr(Expr *BaseExpr, QualType BaseExprType,
   if (MemberDecl->isInvalidDecl())
     return ExprError();
 
+  // `obj. ...name` names a member pack.
+  if (IsPack && !(isa<ValueDecl>(MemberDecl) &&
+                  cast<ValueDecl>(MemberDecl)->isMemberPack())) {
+    Diag(MemberLoc, diag::err_member_not_a_pack) << MemberDecl;
+    Diag(MemberDecl->getLocation(), diag::note_declared_at);
+    return ExprError();
+  }
+
   // Handle the implicit-member-access case.
   if (!BaseExpr) {
     // If this is not an instance member, convert to a non-member access.
@@ -1092,8 +1092,20 @@ Sema::BuildMemberReferenceExpr(Expr *BaseExpr, QualType BaseExprType,
 
   // An expanded member pack. Which of its elements this names is only known
   // once the enclosing pack expansion is expanded.
-  if (auto *Pack = dyn_cast<FieldPackDecl>(MemberDecl)) {
-    if (ConvertBaseExprToGLValue())
+  if (auto *Pack = dyn_cast<MemberPackDecl>(MemberDecl)) {
+    // While substituting one element of the expansion of `obj. ...name`,
+    // name the corresponding member.
+    if (IsPack && ArgPackSubstIndex) {
+      LookupResult Element(*this, MemberNameInfo, LookupMemberName);
+      Element.addDecl(Pack->expansions()[*ArgPackSubstIndex]);
+      Element.resolveKind();
+      return BuildMemberReferenceExpr(BaseExpr, BaseExprType, OpLoc, IsArrow,
+                                      SS, TemplateKWLoc, FirstQualifierInScope,
+                                      Element, TemplateArgs, S,
+                                      /*SuppressQualifierCheck=*/true);
+    }
+    if (Pack->isStaticDataMemberPack() ? ConvertBaseExprToDiscardedValue()
+                                       : ConvertBaseExprToGLValue())
       return ExprError();
     return BuildMemberExpr(BaseExpr, IsArrow, OpLoc,
                            SS.getWithLocInContext(Context), TemplateKWLoc, Pack,
@@ -1106,11 +1118,12 @@ Sema::BuildMemberReferenceExpr(Expr *BaseExpr, QualType BaseExprType,
   if (VarDecl *Var = dyn_cast<VarDecl>(MemberDecl)) {
     if (ConvertBaseExprToDiscardedValue())
       return ExprError();
-    return BuildMemberExpr(BaseExpr, IsArrow, OpLoc,
-                           SS.getWithLocInContext(Context), TemplateKWLoc, Var,
-                           FoundDecl, /*HadMultipleCandidates=*/false,
-                           MemberNameInfo, Var->getType().getNonReferenceType(),
-                           VK_LValue, OK_Ordinary);
+    return BuildMemberExpr(
+        BaseExpr, IsArrow, OpLoc, SS.getWithLocInContext(Context),
+        TemplateKWLoc, Var, FoundDecl, /*HadMultipleCandidates=*/false,
+        MemberNameInfo,
+        Var->getType().getNonPackExpansionType().getNonReferenceType(),
+        VK_LValue, OK_Ordinary);
   }
 
   if (CXXMethodDecl *MemberFn = dyn_cast<CXXMethodDecl>(MemberDecl)) {
@@ -1745,7 +1758,8 @@ ExprResult Sema::ActOnMemberAccessExpr(Scope *S, Expr *Base,
                                        SourceLocation OpLoc,
                                        tok::TokenKind OpKind, CXXScopeSpec &SS,
                                        SourceLocation TemplateKWLoc,
-                                       UnqualifiedId &Id, Decl *ObjCImpDecl) {
+                                       UnqualifiedId &Id, Decl *ObjCImpDecl,
+                                       SourceLocation EllipsisLoc) {
   // Warn about the explicit constructor calls Microsoft extension.
   if (getLangOpts().MicrosoftExt &&
       Id.getKind() == UnqualifiedIdKind::IK_ConstructorName)
@@ -1776,7 +1790,8 @@ ExprResult Sema::ActOnMemberAccessExpr(Scope *S, Expr *Base,
   ActOnMemberAccessExtraArgs ExtraArgs = {S, Id, ObjCImpDecl};
   ExprResult Res = BuildMemberReferenceExpr(
       Base, Base->getType(), OpLoc, IsArrow, SS, TemplateKWLoc,
-      FirstQualifierInScope, NameInfo, TemplateArgs, S, &ExtraArgs);
+      FirstQualifierInScope, NameInfo, TemplateArgs, S, &ExtraArgs,
+      /*IsPack=*/EllipsisLoc.isValid());
 
   if (!Res.isInvalid()) {
     if (MemberExpr *ME = dyn_cast<MemberExpr>(Res.get())) {

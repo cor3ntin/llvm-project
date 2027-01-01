@@ -15,17 +15,38 @@ template struct Test<int, char>;
 // CHECK-LABEL: ClassTemplateSpecializationDecl {{.*}} struct Test definition
 // CHECK:         FieldDecl [[ELEM0:0x[0-9a-f]+]] {{.*}} elems 'int'
 // CHECK-NEXT:    FieldDecl [[ELEM1:0x[0-9a-f]+]] {{.*}} elems 'char'
-// CHECK-NEXT:    FieldPackDecl {{.*}} elems 'T...'
+// CHECK-NEXT:    MemberPackDecl {{.*}} elems 'T...'
 // CHECK-NEXT:      Field [[ELEM0]] 'elems' 'int'
 // CHECK-NEXT:      Field [[ELEM1]] 'elems' 'char'
 // CHECK:         CXXRecordDecl {{.*}} union definition
 // CHECK:           FieldDecl [[ALT0:0x[0-9a-f]+]] {{.*}} alts 'int'
 // CHECK-NEXT:      FieldDecl [[ALT1:0x[0-9a-f]+]] {{.*}} alts 'char'
-// CHECK-NEXT:      FieldPackDecl {{.*}} alts 'T...'
+// CHECK-NEXT:      MemberPackDecl {{.*}} alts 'T...'
 // CHECK-NEXT:        Field [[ALT0]] 'alts' 'int'
 // CHECK-NEXT:        Field [[ALT1]] 'alts' 'char'
 // CHECK:         IndirectFieldDecl [[IND0:0x[0-9a-f]+]] {{.*}} implicit alts 'int'
 // CHECK:         IndirectFieldDecl [[IND1:0x[0-9a-f]+]] {{.*}} implicit alts 'char'
-// CHECK:         FieldPackDecl {{.*}} implicit alts 'T...'
+// CHECK:         MemberPackDecl {{.*}} implicit alts 'T...'
 // CHECK-NEXT:      IndirectField [[IND0]] 'alts' 'int'
 // CHECK-NEXT:      IndirectField [[IND1]] 'alts' 'char'
+
+template <typename... T>
+struct TestStatic {
+  static constexpr T... vals = T();
+};
+template struct TestStatic<int, char>;
+
+template <typename V>
+auto TestDependent(V v) { return (v. ...elems + ...); }
+
+// CHECK-LABEL: ClassTemplateDecl {{.*}} TestStatic
+// CHECK: VarDecl [[PATTERN:0x[0-9a-f]+]] {{.*}} vals 'const T...' static inline constexpr cinit pack
+// CHECK: VarDecl [[V0:0x[0-9a-f]+]] {{.*}} vals 'const int' {{.*}}instantiated_from [[PATTERN]]
+// CHECK: VarDecl [[V1:0x[0-9a-f]+]] {{.*}} vals 'const char' {{.*}}instantiated_from [[PATTERN]]
+// CHECK: MemberPackDecl {{.*}} vals 'const T...'
+// CHECK-NEXT: Var [[V0]] 'vals' 'const int'
+// CHECK-NEXT: Var [[V1]] 'vals' 'const char'
+
+// CHECK-LABEL: FunctionTemplateDecl {{.*}} TestDependent
+// CHECK: CXXFoldExpr
+// CHECK: CXXDependentScopeMemberExpr {{.*}} '<dependent type>' lvalue . ...elems

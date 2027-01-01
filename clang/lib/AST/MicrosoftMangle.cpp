@@ -1163,12 +1163,18 @@ void MicrosoftCXXNameMangler::mangleUnqualifiedName(GlobalDecl GD,
             DeviceKernelAttr::isOpenCLSpelling(
                 ND->getAttr<DeviceKernelAttr>()) &&
             GD.getKernelReferenceKind() == KernelReferenceKind::Stub;
+        unsigned PackIndex;
+        const auto *VD = dyn_cast_if_present<ValueDecl>(ND);
         if (IsDeviceStub)
           mangleSourceName(
               (llvm::Twine("__device_stub__") + II->getName()).str());
         else if (IsOCLDeviceStub)
           mangleSourceName(
               (llvm::Twine("__clang_ocl_kern_imp_") + II->getName()).str());
+        else if (VD && MemberPackDecl::getPackOfElement(VD, PackIndex))
+          // The elements of a member pack share its name; tell them apart by
+          // their position.
+          mangleSourceName((II->getName() + "." + Twine(PackIndex)).str());
         else
           mangleSourceName(II->getName());
         break;

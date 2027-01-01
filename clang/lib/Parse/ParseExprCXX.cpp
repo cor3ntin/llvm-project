@@ -588,7 +588,8 @@ bool Parser::ParseOptionalCXXScopeSpecifier(
 }
 
 ExprResult Parser::tryParseCXXIdExpression(CXXScopeSpec &SS,
-                                           bool isAddressOfOperand) {
+                                           bool isAddressOfOperand,
+                                           SourceLocation PackEllipsisLoc) {
   ExprResult E;
 
   // We may have already annotated this id-expression.
@@ -645,6 +646,10 @@ ExprResult Parser::tryParseCXXIdExpression(CXXScopeSpec &SS,
     break;
   }
 
+  // `T::...name` names a static data member pack.
+  if (PackEllipsisLoc.isValid())
+    E = Actions.ActOnQualifiedPackName(E, PackEllipsisLoc);
+
   // Might be a pack index expression!
   E = tryParseCXXPackIndexingExpression(E);
 
@@ -687,7 +692,14 @@ ExprResult Parser::ParseCXXIdExpression(bool isAddressOfOperand) {
                                  /*ObjectHasErrors=*/false,
                                  /*EnteringContext=*/false);
 
-  ExprResult Result = tryParseCXXIdExpression(SS, isAddressOfOperand);
+  // `T::...name` names a static data member pack of a dependent class.
+  SourceLocation PackEllipsisLoc;
+  if (getLangOpts().CPlusPlus26 && SS.isNotEmpty() && Tok.is(tok::ellipsis) &&
+      NextToken().is(tok::identifier))
+    PackEllipsisLoc = ConsumeToken();
+
+  ExprResult Result =
+      tryParseCXXIdExpression(SS, isAddressOfOperand, PackEllipsisLoc);
   assert(!Result.isUnset() && "Typo correction suggested a keyword replacement "
                               "for a previous keyword suggestion");
   return Result;

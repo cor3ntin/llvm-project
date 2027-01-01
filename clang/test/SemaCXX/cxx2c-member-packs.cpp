@@ -39,9 +39,7 @@ static_assert(__is_empty(Empty<>));
 template <typename... T>
 struct Errors {
   int... a;      // expected-error {{'int' does not contain an unexpanded pack}}
-  static T... b; // expected-error {{only non-static data members can be member packs}} \
-                 // expected-error {{declaration type contains unexpanded parameter pack 'T'}}
-  T... c();      // expected-error {{only non-static data members can be member packs}} \
+  T... c();      // expected-error {{only data members can be member packs}} \
                  // expected-error {{declaration type contains unexpanded parameter pack 'T'}}
   T d;           // expected-error {{data member type contains unexpanded parameter pack 'T'}}
 };

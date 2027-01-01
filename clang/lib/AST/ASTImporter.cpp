@@ -528,7 +528,7 @@ namespace clang {
     ExpectedDecl VisitTypedefDecl(TypedefDecl *D);
     ExpectedDecl VisitTypeAliasDecl(TypeAliasDecl *D);
     ExpectedDecl VisitTypeAliasPackDecl(TypeAliasPackDecl *D);
-    ExpectedDecl VisitFieldPackDecl(FieldPackDecl *D);
+    ExpectedDecl VisitMemberPackDecl(MemberPackDecl *D);
     ExpectedDecl VisitTypeAliasTemplateDecl(TypeAliasTemplateDecl *D);
     ExpectedDecl VisitLabelDecl(LabelDecl *D);
     ExpectedDecl VisitEnumDecl(EnumDecl *D);
@@ -4351,7 +4351,7 @@ ExpectedDecl ASTNodeImporter::VisitFieldDecl(FieldDecl *D) {
   ToField->setLexicalDeclContext(LexicalDC);
   ToField->setImplicit(D->isImplicit());
   // The elements of an expanded member pack are hidden from name lookup.
-  if (D->getIdentifierNamespace() == 0)
+  if (D->isMemberPackElement())
     ToField->setHiddenFromNameLookup();
   if (ToCapturedVLAType)
     ToField->setCapturedVLAType(cast<VariableArrayType>(ToCapturedVLAType));
@@ -4440,13 +4440,13 @@ ExpectedDecl ASTNodeImporter::VisitIndirectFieldDecl(IndirectFieldDecl *D) {
   ToIndirectField->setAccess(D->getAccess());
   ToIndirectField->setLexicalDeclContext(LexicalDC);
   // The elements of an expanded member pack are hidden from name lookup.
-  if (D->getIdentifierNamespace() == 0)
+  if (D->isMemberPackElement())
     ToIndirectField->setHiddenFromNameLookup();
   LexicalDC->addDeclInternal(ToIndirectField);
   return ToIndirectField;
 }
 
-ExpectedDecl ASTNodeImporter::VisitFieldPackDecl(FieldPackDecl *D) {
+ExpectedDecl ASTNodeImporter::VisitMemberPackDecl(MemberPackDecl *D) {
   DeclContext *DC, *LexicalDC;
   DeclarationName Name;
   SourceLocation Loc;
@@ -4464,7 +4464,7 @@ ExpectedDecl ASTNodeImporter::VisitFieldPackDecl(FieldPackDecl *D) {
   if (Error Err = ImportArrayChecked(D->expansions(), Expansions.begin()))
     return std::move(Err);
 
-  FieldPackDecl *ToPack;
+  MemberPackDecl *ToPack;
   if (GetImportedOrCreateDecl(ToPack, D, Importer.getToContext(), DC,
                               cast<ValueDecl>(*ToInstantiatedFromOrErr),
                               Expansions))
@@ -8921,7 +8921,7 @@ ExpectedStmt ASTNodeImporter::VisitCXXDependentScopeMemberExpr(
   return CXXDependentScopeMemberExpr::Create(
       Importer.getToContext(), ToBase, ToType, E->isArrow(), ToOperatorLoc,
       ToQualifierLoc, ToTemplateKeywordLoc, ToFirstQualifierFoundInScope,
-      ToMemberNameInfo, ResInfo);
+      ToMemberNameInfo, ResInfo, E->isPack());
 }
 
 ExpectedStmt
@@ -8972,9 +8972,9 @@ ASTNodeImporter::VisitDependentScopeDeclRefExpr(DependentScopeDeclRefExpr *E) {
     ResInfo = &ToTAInfo;
   }
 
-  return DependentScopeDeclRefExpr::Create(
-      Importer.getToContext(), ToQualifierLoc, ToTemplateKeywordLoc,
-      ToNameInfo, ResInfo);
+  return DependentScopeDeclRefExpr::Create(Importer.getToContext(),
+                                           ToQualifierLoc, ToTemplateKeywordLoc,
+                                           ToNameInfo, ResInfo, E->isPack());
 }
 
 ExpectedStmt ASTNodeImporter::VisitCXXUnresolvedConstructExpr(

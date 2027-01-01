@@ -121,3 +121,28 @@ template <typename... T> void fn() {
 void g() { fn<int, char>(); }
 
 }
+
+namespace ConstraintThroughDependentQualifier {
+// A fold expanded constraint over `T::...name` is not satisfied when `T` has
+// no such alias pack.
+template <typename T> struct IsIntegral { static constexpr bool value = false; };
+template <> struct IsIntegral<int> { static constexpr bool value = true; };
+template <> struct IsIntegral<long> { static constexpr bool value = true; };
+
+template <typename W>
+  requires (IsIntegral<typename W::...types>::value && ...)
+constexpr int f(W) { return 1; }
+constexpr int f(...) { return 2; }
+
+struct NoPack {};
+static_assert(f(S<int, long>{}) == 1);
+static_assert(f(S<int, float>{}) == 2);
+static_assert(f(1.0) == 2);
+static_assert(f(NoPack{}) == 2);
+
+template <typename W>
+concept AllIntegral = (IsIntegral<typename W::...types>::value && ...);
+static_assert(AllIntegral<S<int, long>>);
+static_assert(!AllIntegral<double>);
+static_assert(!AllIntegral<NoPack>);
+} // namespace ConstraintThroughDependentQualifier

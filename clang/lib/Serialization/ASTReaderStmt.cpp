@@ -2144,6 +2144,8 @@ void ASTStmtReader::VisitCXXDependentScopeMemberExpr(
 
   E->CXXDependentScopeMemberExprBits.IsArrow =
       CurrentUnpackingBits->getNextBit();
+  E->CXXDependentScopeMemberExprBits.IsPack =
+      CurrentUnpackingBits->getNextBit();
 
   E->BaseType = Record.readType();
   E->QualifierLoc = Record.readNestedNameSpecifierLoc();
@@ -2170,6 +2172,7 @@ ASTStmtReader::VisitDependentScopeDeclRefExpr(DependentScopeDeclRefExpr *E) {
         *E->getTrailingObjects<ASTTemplateKWAndArgsInfo>(),
         E->getTrailingObjects<TemplateArgumentLoc>(),
         /*NumTemplateArgs=*/CurrentUnpackingBits->getNextBits(/*Width=*/16));
+  E->DependentScopeDeclRefExprBits.IsPack = CurrentUnpackingBits->getNextBit();
 
   E->QualifierLoc = Record.readNestedNameSpecifierLoc();
   E->NameInfo = Record.readDeclarationNameInfo();

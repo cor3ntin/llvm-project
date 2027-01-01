@@ -1161,7 +1161,7 @@ public:
 
   /// Removes this declaration from every identifier namespace, so that name
   /// lookup never finds it. The elements of an expanded member pack are only
-  /// reachable through the \c FieldPackDecl that collects them.
+  /// reachable through the \c MemberPackDecl that collects them.
   void setHiddenFromNameLookup() { IdentifierNamespace = 0; }
 
   /// Changes the namespace of this declaration to reflect that it's

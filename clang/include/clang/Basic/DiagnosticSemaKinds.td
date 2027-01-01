@@ -6354,7 +6354,12 @@ def err_pack_expansion_member_init : Error<
 def err_member_pack_init_not_expanded : Error<
   "initializer for member pack %0 must be a pack expansion">;
 def err_member_pack_not_data_member : Error<
-  "only non-static data members can be member packs">;
+  "only data members can be member packs">;
+def err_member_pack_template : Error<
+  "a variable template cannot be a member pack">;
+def err_member_not_a_pack : Error<"%0 is not a member pack">;
+def err_member_pack_needs_ellipsis : Error<
+  "member pack %0 must be named with '%select{. ...|-> ...|::...}1'">;
 
 def err_function_parameter_pack_without_parameter_packs : Error<
   "type %0 of function parameter pack does not contain any unexpanded "

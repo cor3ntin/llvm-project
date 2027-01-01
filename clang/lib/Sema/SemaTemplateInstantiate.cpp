@@ -2008,7 +2008,7 @@ Decl *TemplateInstantiator::TransformDecl(SourceLocation Loc, Decl *D) {
 
   // While substituting one element of a pack expansion, a member pack names
   // the corresponding element.
-  if (auto *Pack = dyn_cast_if_present<FieldPackDecl>(Inst);
+  if (auto *Pack = dyn_cast_if_present<MemberPackDecl>(Inst);
       Pack && SemaRef.ArgPackSubstIndex)
     return Pack->expansions()[*SemaRef.ArgPackSubstIndex];
   return Inst;
@@ -2643,9 +2643,10 @@ TemplateInstantiator::TransformDeclRefExpr(DeclRefExpr *E) {
     // FindInstantiatedDecl will find it in the local instantiation scope.
   }
 
-  // Handle references to function parameter packs.
+  // Handle references to function parameter packs. A static data member pack
+  // is instead found in the instantiated class.
   if (VarDecl *PD = dyn_cast<VarDecl>(D))
-    if (PD->isParameterPack()) {
+    if (PD->isParameterPack() && !PD->isStaticDataMember()) {
       if (instantiateMissingDeclsToScopeForConcepts(PD))
         return ExprError();
 
@@ -3885,7 +3886,7 @@ bool Sema::InstantiateClassImpl(
     if (NewMember) {
       if (FieldDecl *Field = dyn_cast<FieldDecl>(NewMember)) {
         Fields.push_back(Field);
-      } else if (auto *Pack = dyn_cast<FieldPackDecl>(NewMember)) {
+      } else if (auto *Pack = dyn_cast<MemberPackDecl>(NewMember)) {
         for (ValueDecl *Elem : Pack->expansions())
           if (auto *Field = dyn_cast<FieldDecl>(Elem))
             Fields.push_back(Field);
@@ -4144,18 +4145,10 @@ bool Sema::InstantiateInClassInitializer(
   // The initializer of a member pack is substituted for each of its elements;
   // select the element being initialized.
   std::optional<ArgPackSubstIndexRAII> SubstIndex;
-  if (Pattern->isPack()) {
-    for (NamedDecl *Found :
-         Instantiation->getParent()->lookup(Pattern->getDeclName())) {
-      auto *Pack = dyn_cast<FieldPackDecl>(Found);
-      if (!Pack)
-        continue;
-      const auto *It = llvm::find(Pack->expansions(), Instantiation);
-      if (It != Pack->expansions().end())
-        SubstIndex.emplace(
-            *this, static_cast<unsigned>(It - Pack->expansions().begin()));
-    }
-  }
+  unsigned ElementIndex;
+  if (Pattern->isPack() &&
+      MemberPackDecl::getPackOfElement(Instantiation, ElementIndex))
+    SubstIndex.emplace(*this, ElementIndex);
 
   ExprResult NewInit = SubstInitializer(OldInit, TemplateArgs,
                                         /*CXXDirectInit=*/false);

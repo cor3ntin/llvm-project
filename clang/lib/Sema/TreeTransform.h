@@ -3669,12 +3669,10 @@ public:
   /// By default, performs semantic analysis to build the new expression.
   /// Subclasses may override this routine to provide different behavior.
   ExprResult RebuildDependentScopeDeclRefExpr(
-                                          NestedNameSpecifierLoc QualifierLoc,
-                                          SourceLocation TemplateKWLoc,
-                                       const DeclarationNameInfo &NameInfo,
-                              const TemplateArgumentListInfo *TemplateArgs,
-                                          bool IsAddressOfOperand,
-                                          TypeSourceInfo **RecoveryTSI) {
+      NestedNameSpecifierLoc QualifierLoc, SourceLocation TemplateKWLoc,
+      const DeclarationNameInfo &NameInfo,
+      const TemplateArgumentListInfo *TemplateArgs, bool IsAddressOfOperand,
+      TypeSourceInfo **RecoveryTSI, bool IsPack = false) {
     CXXScopeSpec SS;
     SS.Adopt(QualifierLoc);
 
@@ -3682,8 +3680,19 @@ public:
       return getSema().BuildQualifiedTemplateIdExpr(
           SS, TemplateKWLoc, NameInfo, TemplateArgs, IsAddressOfOperand);
 
-    return getSema().BuildQualifiedDeclarationNameExpr(
-        SS, NameInfo, IsAddressOfOperand, RecoveryTSI);
+    ExprResult Result = getSema().BuildQualifiedDeclarationNameExpr(
+        SS, NameInfo, IsAddressOfOperand, RecoveryTSI, IsPack);
+
+    // A static data member pack found in a class that is only known now has to
+    // be named with `T::...name`.
+    if (!IsPack && Result.isUsable())
+      if (auto *DRE = dyn_cast<DeclRefExpr>(Result.get());
+          DRE && isa<MemberPackDecl>(DRE->getDecl())) {
+        getSema().Diag(NameInfo.getLoc(), diag::err_member_pack_needs_ellipsis)
+            << DRE->getDecl() << 2;
+        return ExprError();
+      }
+    return Result;
   }
 
   /// Build a new template-id expression.
@@ -3770,24 +3779,36 @@ public:
   ///
   /// By default, performs semantic analysis to build the new expression.
   /// Subclasses may override this routine to provide different behavior.
-  ExprResult RebuildCXXDependentScopeMemberExpr(Expr *BaseE,
-                                                QualType BaseType,
-                                                bool IsArrow,
-                                                SourceLocation OperatorLoc,
-                                          NestedNameSpecifierLoc QualifierLoc,
-                                                SourceLocation TemplateKWLoc,
-                                            NamedDecl *FirstQualifierInScope,
-                                   const DeclarationNameInfo &MemberNameInfo,
-                              const TemplateArgumentListInfo *TemplateArgs) {
+  ExprResult RebuildCXXDependentScopeMemberExpr(
+      Expr *BaseE, QualType BaseType, bool IsArrow, SourceLocation OperatorLoc,
+      NestedNameSpecifierLoc QualifierLoc, SourceLocation TemplateKWLoc,
+      NamedDecl *FirstQualifierInScope,
+      const DeclarationNameInfo &MemberNameInfo,
+      const TemplateArgumentListInfo *TemplateArgs, bool IsPack = false) {
     CXXScopeSpec SS;
     SS.Adopt(QualifierLoc);
 
-    return SemaRef.BuildMemberReferenceExpr(BaseE, BaseType,
-                                            OperatorLoc, IsArrow,
-                                            SS, TemplateKWLoc,
-                                            FirstQualifierInScope,
-                                            MemberNameInfo,
-                                            TemplateArgs, /*S*/nullptr);
+    ExprResult Result = SemaRef.BuildMemberReferenceExpr(
+        BaseE, BaseType, OperatorLoc, IsArrow, SS, TemplateKWLoc,
+        FirstQualifierInScope, MemberNameInfo, TemplateArgs, /*S*/ nullptr,
+        /*ExtraArgs=*/nullptr, IsPack);
+
+    // A member pack found in a class that is only known now has to be named
+    // with `obj. ...name`.
+    if (!IsPack && Result.isUsable()) {
+      ValueDecl *Member = nullptr;
+      if (auto *ME = dyn_cast<MemberExpr>(Result.get()))
+        Member = ME->getMemberDecl();
+      else if (auto *DRE = dyn_cast<DeclRefExpr>(Result.get()))
+        Member = DRE->getDecl();
+      if (isa_and_present<MemberPackDecl>(Member)) {
+        SemaRef.Diag(MemberNameInfo.getLoc(),
+                     diag::err_member_pack_needs_ellipsis)
+            << Member << (IsArrow ? 1 : 0);
+        return ExprError();
+      }
+    }
+    return Result;
   }
 
   /// Build a new member reference expression.
@@ -16231,7 +16252,7 @@ ExprResult TreeTransform<Derived>::TransformDependentScopeDeclRefExpr(
 
     return getDerived().RebuildDependentScopeDeclRefExpr(
         QualifierLoc, TemplateKWLoc, NameInfo, /*TemplateArgs=*/nullptr,
-        IsAddressOfOperand, RecoveryTSI);
+        IsAddressOfOperand, RecoveryTSI, E->isPack());
   }
 
   TemplateArgumentListInfo TransArgs(E->getLAngleLoc(), E->getRAngleLoc());
@@ -16989,15 +17010,10 @@ TreeTransform<Derived>::TransformCXXDependentScopeMemberExpr(
         FirstQualifierInScope == E->getFirstQualifierFoundInScope())
       return E;
 
-    return getDerived().RebuildCXXDependentScopeMemberExpr(Base.get(),
-                                                       BaseType,
-                                                       E->isArrow(),
-                                                       E->getOperatorLoc(),
-                                                       QualifierLoc,
-                                                       TemplateKWLoc,
-                                                       FirstQualifierInScope,
-                                                       NameInfo,
-                                                       /*TemplateArgs*/nullptr);
+    return getDerived().RebuildCXXDependentScopeMemberExpr(
+        Base.get(), BaseType, E->isArrow(), E->getOperatorLoc(), QualifierLoc,
+        TemplateKWLoc, FirstQualifierInScope, NameInfo,
+        /*TemplateArgs*/ nullptr, E->isPack());
   }
 
   TemplateArgumentListInfo TransArgs(E->getLAngleLoc(), E->getRAngleLoc());
@@ -17006,15 +17022,9 @@ TreeTransform<Derived>::TransformCXXDependentScopeMemberExpr(
                                               TransArgs))
     return ExprError();
 
-  return getDerived().RebuildCXXDependentScopeMemberExpr(Base.get(),
-                                                     BaseType,
-                                                     E->isArrow(),
-                                                     E->getOperatorLoc(),
-                                                     QualifierLoc,
-                                                     TemplateKWLoc,
-                                                     FirstQualifierInScope,
-                                                     NameInfo,
-                                                     &TransArgs);
+  return getDerived().RebuildCXXDependentScopeMemberExpr(
+      Base.get(), BaseType, E->isArrow(), E->getOperatorLoc(), QualifierLoc,
+      TemplateKWLoc, FirstQualifierInScope, NameInfo, &TransArgs, E->isPack());
 }
 
 template <typename Derived>

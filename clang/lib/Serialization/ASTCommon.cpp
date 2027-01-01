@@ -422,7 +422,7 @@ bool serialization::isRedeclarableDeclKind(unsigned Kind) {
   case Decl::UnresolvedUsingValue:
   case Decl::IndirectField:
   case Decl::Field:
-  case Decl::FieldPack:
+  case Decl::MemberPack:
   case Decl::MSProperty:
   case Decl::MSGuid:
   case Decl::UnnamedGlobalConstant:

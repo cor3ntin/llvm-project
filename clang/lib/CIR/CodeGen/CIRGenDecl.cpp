@@ -887,7 +887,7 @@ void CIRGenFunction::emitDecl(const Decl &d, bool evaluateConditionDecl) {
   case Decl::Field:
   case Decl::MSProperty:
   case Decl::IndirectField:
-  case Decl::FieldPack:
+  case Decl::MemberPack:
   case Decl::ObjCIvar:
   case Decl::ObjCAtDefsField:
   case Decl::ParmVar:

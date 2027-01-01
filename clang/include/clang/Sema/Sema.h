@@ -236,11 +236,13 @@ void threadSafetyCleanup(BeforeSet *Cache);
 
 // FIXME: No way to easily map from TemplateTypeParmTypes to
 // TemplateTypeParmDecls, so we have this horrible PointerUnion.
-typedef std::pair<llvm::PointerUnion<const TemplateTypeParmType *, NamedDecl *,
-                                     const TemplateSpecializationType *,
-                                     const SubstBuiltinTemplatePackType *,
-                                     const DependentNameType *>,
-                  SourceLocation>
+typedef std::pair<
+    llvm::PointerUnion<
+        const TemplateTypeParmType *, NamedDecl *,
+        const TemplateSpecializationType *,
+        const SubstBuiltinTemplatePackType *, const DependentNameType *,
+        const CXXDependentScopeMemberExpr *, const DependentScopeDeclRefExpr *>,
+    SourceLocation>
     UnexpandedParameterPack;
 
 /// Describes whether we've seen any nullability information for the given
@@ -7394,7 +7396,12 @@ public:
   /// this path.
   ExprResult BuildQualifiedDeclarationNameExpr(
       CXXScopeSpec &SS, const DeclarationNameInfo &NameInfo,
-      bool IsAddressOfOperand, TypeSourceInfo **RecoveryTSI = nullptr);
+      bool IsAddressOfOperand, TypeSourceInfo **RecoveryTSI = nullptr,
+      bool IsPack = false);
+
+  /// Called once `T::...name`, the name of a static data member pack, has
+  /// been parsed into \p E.
+  ExprResult ActOnQualifiedPackName(ExprResult E, SourceLocation EllipsisLoc);
 
   ExprResult BuildDeclarationNameExpr(const CXXScopeSpec &SS, LookupResult &R,
                                       bool NeedsADL,
@@ -9077,7 +9084,7 @@ public:
       Expr *Base, QualType BaseType, bool IsArrow, SourceLocation OpLoc,
       const CXXScopeSpec &SS, SourceLocation TemplateKWLoc,
       NamedDecl *FirstQualifierInScope, const DeclarationNameInfo &NameInfo,
-      const TemplateArgumentListInfo *TemplateArgs);
+      const TemplateArgumentListInfo *TemplateArgs, bool IsPack = false);
 
   /// The main callback when the parser finds something like
   ///   expression . [nested-name-specifier] identifier
@@ -9089,10 +9096,14 @@ public:
   /// \param ObjCImpDecl the current Objective-C \@implementation
   ///   decl; this is an ugly hack around the fact that Objective-C
   ///   \@implementations aren't properly put in the context chain
+  ///
+  /// \param EllipsisLoc the location of the ellipsis of `obj. ...name`, which
+  /// names a member pack.
   ExprResult ActOnMemberAccessExpr(Scope *S, Expr *Base, SourceLocation OpLoc,
                                    tok::TokenKind OpKind, CXXScopeSpec &SS,
                                    SourceLocation TemplateKWLoc,
-                                   UnqualifiedId &Member, Decl *ObjCImpDecl);
+                                   UnqualifiedId &Member, Decl *ObjCImpDecl,
+                                   SourceLocation EllipsisLoc = {});
 
   MemberExpr *
   BuildMemberExpr(Expr *Base, bool IsArrow, SourceLocation OpLoc,
@@ -9135,16 +9146,15 @@ public:
       CXXScopeSpec &SS, SourceLocation TemplateKWLoc,
       NamedDecl *FirstQualifierInScope, const DeclarationNameInfo &NameInfo,
       const TemplateArgumentListInfo *TemplateArgs, const Scope *S,
-      ActOnMemberAccessExtraArgs *ExtraArgs = nullptr);
+      ActOnMemberAccessExtraArgs *ExtraArgs = nullptr, bool IsPack = false);
 
-  ExprResult
-  BuildMemberReferenceExpr(Expr *Base, QualType BaseType, SourceLocation OpLoc,
-                           bool IsArrow, const CXXScopeSpec &SS,
-                           SourceLocation TemplateKWLoc,
-                           NamedDecl *FirstQualifierInScope, LookupResult &R,
-                           const TemplateArgumentListInfo *TemplateArgs,
-                           const Scope *S, bool SuppressQualifierCheck = false,
-                           ActOnMemberAccessExtraArgs *ExtraArgs = nullptr);
+  ExprResult BuildMemberReferenceExpr(
+      Expr *Base, QualType BaseType, SourceLocation OpLoc, bool IsArrow,
+      const CXXScopeSpec &SS, SourceLocation TemplateKWLoc,
+      NamedDecl *FirstQualifierInScope, LookupResult &R,
+      const TemplateArgumentListInfo *TemplateArgs, const Scope *S,
+      bool SuppressQualifierCheck = false,
+      ActOnMemberAccessExtraArgs *ExtraArgs = nullptr, bool IsPack = false);
 
   ExprResult BuildFieldReferenceExpr(Expr *BaseExpr, bool IsArrow,
                                      SourceLocation OpLoc,
@@ -12623,11 +12633,10 @@ public:
       const DeclarationNameInfo &NameInfo, bool isAddressOfOperand,
       const TemplateArgumentListInfo *TemplateArgs);
 
-  ExprResult
-  BuildDependentDeclRefExpr(const CXXScopeSpec &SS,
-                            SourceLocation TemplateKWLoc,
-                            const DeclarationNameInfo &NameInfo,
-                            const TemplateArgumentListInfo *TemplateArgs);
+  ExprResult BuildDependentDeclRefExpr(
+      const CXXScopeSpec &SS, SourceLocation TemplateKWLoc,
+      const DeclarationNameInfo &NameInfo,
+      const TemplateArgumentListInfo *TemplateArgs, bool IsPack = false);
 
   // Calculates whether the expression Constraint depends on an enclosing
   // template, for the purposes of [temp.friend] p9.

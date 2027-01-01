@@ -3090,7 +3090,7 @@ ExprResult Sema::ActOnIdExpression(Scope *S, CXXScopeSpec &SS,
 
 ExprResult Sema::BuildQualifiedDeclarationNameExpr(
     CXXScopeSpec &SS, const DeclarationNameInfo &NameInfo,
-    bool IsAddressOfOperand, TypeSourceInfo **RecoveryTSI) {
+    bool IsAddressOfOperand, TypeSourceInfo **RecoveryTSI, bool IsPack) {
   LookupResult R(*this, NameInfo, LookupOrdinaryName);
   LookupParsedName(R, /*S=*/nullptr, &SS, /*ObjectType=*/QualType());
 
@@ -3099,7 +3099,8 @@ ExprResult Sema::BuildQualifiedDeclarationNameExpr(
 
   if (R.wasNotFoundInCurrentInstantiation() || SS.isInvalid())
     return BuildDependentDeclRefExpr(SS, /*TemplateKWLoc=*/SourceLocation(),
-                                     NameInfo, /*TemplateArgs=*/nullptr);
+                                     NameInfo, /*TemplateArgs=*/nullptr,
+                                     IsPack);
 
   if (R.empty()) {
     // Don't diagnose problems with invalid record decl, the secondary no_member
@@ -3113,6 +3114,24 @@ ExprResult Sema::BuildQualifiedDeclarationNameExpr(
     Diag(NameInfo.getLoc(), diag::err_no_member)
       << NameInfo.getName() << DC << SS.getRange();
     return ExprError();
+  }
+
+  // `T::...name` names a member pack.
+  if (IsPack) {
+    auto *Member = R.getAsSingle<ValueDecl>();
+    if (!Member || !Member->isMemberPack()) {
+      Diag(NameInfo.getLoc(), diag::err_member_not_a_pack)
+          << NameInfo.getName();
+      return ExprError();
+    }
+    // While substituting one element of its expansion, name the
+    // corresponding member.
+    if (auto *Pack = dyn_cast<MemberPackDecl>(Member);
+        Pack && ArgPackSubstIndex) {
+      R.clear();
+      R.addDecl(Pack->expansions()[*ArgPackSubstIndex]);
+      R.resolveKind();
+    }
   }
 
   if (const TypeDecl *TD = R.getAsSingle<TypeDecl>()) {
@@ -3171,6 +3190,33 @@ ExprResult Sema::BuildQualifiedDeclarationNameExpr(
                                            /*S=*/nullptr);
 
   return BuildDeclarationNameExpr(SS, R, /*ADL=*/false);
+}
+
+ExprResult Sema::ActOnQualifiedPackName(ExprResult E,
+                                        SourceLocation EllipsisLoc) {
+  if (!E.isUsable())
+    return E;
+
+  // The name is looked up when the qualifier is substituted.
+  if (auto *Dependent = dyn_cast<DependentScopeDeclRefExpr>(E.get());
+      Dependent && !Dependent->hasTemplateKeyword() &&
+      !Dependent->hasExplicitTemplateArgs())
+    return DependentScopeDeclRefExpr::Create(
+        Context, Dependent->getQualifierLoc(),
+        /*TemplateKWLoc=*/SourceLocation(), Dependent->getNameInfo(),
+        /*TemplateArgs=*/nullptr, /*IsPack=*/true);
+
+  // Otherwise, the ellipsis is redundant, but the name must still denote a
+  // member pack.
+  ValueDecl *Member = nullptr;
+  if (auto *DRE = dyn_cast<DeclRefExpr>(E.get()))
+    Member = DRE->getDecl();
+  else if (auto *ME = dyn_cast<MemberExpr>(E.get()))
+    Member = ME->getMemberDecl();
+  if (Member && Member->isMemberPack())
+    return E;
+  Diag(EllipsisLoc, diag::err_member_not_a_pack) << E.get();
+  return ExprError();
 }
 
 ExprResult Sema::PerformObjectMemberConversion(Expr *From,
@@ -3521,7 +3567,7 @@ ExprResult Sema::BuildDeclarationNameExpr(
   // exist in the high-level semantics.
   case Decl::Field:
   case Decl::IndirectField:
-  case Decl::FieldPack:
+  case Decl::MemberPack:
   case Decl::ObjCIvar:
     assert((getLangOpts().CPlusPlus || isAttrContext()) &&
            "building reference to field in C?");

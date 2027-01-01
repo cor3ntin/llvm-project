@@ -74,16 +74,17 @@ inline std::pair<unsigned, unsigned> getDepthAndIndex(const NamedDecl *ND) {
 }
 
 /// Retrieve the depth and index of an unexpanded parameter pack.
-/// Returns nullopt when the unexpanded packs do not correspond to template
-/// parameters, e.g. __builtin_dedup_types.
+/// Returns nullopt when the unexpanded pack is not a template parameter, e.g.
+/// a function parameter pack, an alias or member pack, or a pack produced by
+/// __builtin_dedup_types.
 inline std::optional<std::pair<unsigned, unsigned>>
 getDepthAndIndex(UnexpandedParameterPack UPP) {
   if (const auto *TTP = dyn_cast<const TemplateTypeParmType *>(UPP.first))
     return std::make_pair(TTP->getDepth(), TTP->getIndex());
-  if (isa<NamedDecl *>(UPP.first))
-    return getDepthAndIndex(cast<NamedDecl *>(UPP.first));
-  assert((isa<const TemplateSpecializationType *,
-              const SubstBuiltinTemplatePackType *>(UPP.first)));
+  if (const auto *ND = dyn_cast<NamedDecl *>(UPP.first);
+      ND && isa<TemplateTypeParmDecl, NonTypeTemplateParmDecl,
+                TemplateTemplateParmDecl, UniversalTemplateParmDecl>(ND))
+    return getDepthAndIndex(ND);
   return std::nullopt;
 }
 

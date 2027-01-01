@@ -373,7 +373,7 @@ public:
   void VisitUnnamedGlobalConstantDecl(UnnamedGlobalConstantDecl *D);
   void VisitTemplateParamObjectDecl(TemplateParamObjectDecl *D);
   void VisitIndirectFieldDecl(IndirectFieldDecl *FD);
-  void VisitFieldPackDecl(FieldPackDecl *D);
+  void VisitMemberPackDecl(MemberPackDecl *D);
   RedeclarableResult VisitVarDeclImpl(VarDecl *D);
   void ReadVarDeclInit(VarDecl *VD);
   void VisitVarDecl(VarDecl *VD) { VisitVarDeclImpl(VD); }
@@ -1625,13 +1625,13 @@ void ASTDeclReader::VisitIndirectFieldDecl(IndirectFieldDecl *FD) {
   mergeMergeable(FD);
 }
 
-void ASTDeclReader::VisitFieldPackDecl(FieldPackDecl *D) {
+void ASTDeclReader::VisitMemberPackDecl(MemberPackDecl *D) {
   VisitValueDecl(D);
   D->InstantiatedFrom = readDeclAs<ValueDecl>();
   auto **Expansions = D->getTrailingObjects();
   for (unsigned I = 0; I != D->NumExpansions; ++I) {
     Expansions[I] = readDeclAs<ValueDecl>();
-    // Identifier namespaces are not serialized for fields.
+    // Identifier namespaces are not serialized for data members.
     Expansions[I]->setHiddenFromNameLookup();
   }
 }
@@ -1719,6 +1719,10 @@ RedeclarableResult ASTDeclReader::VisitVarDeclImpl(VarDecl *VD) {
     auto TSK = (TemplateSpecializationKind)Record.readInt();
     SourceLocation POI = readSourceLocation();
     Reader.getContext().setInstantiatedFromStaticDataMember(VD, Tmpl, TSK,POI);
+    // The out-of-line definition of an element of a static data member pack
+    // is not reachable from the MemberPackDecl, so it must be hidden here.
+    if (Record.readInt())
+      VD->setHiddenFromNameLookup();
     mergeRedeclarable(VD, Redecl);
     break;
   }
@@ -4303,8 +4307,8 @@ Decl *ASTReader::ReadDeclRecord(GlobalDeclID ID) {
   case DECL_INDIRECTFIELD:
     D = IndirectFieldDecl::CreateDeserialized(Context, ID);
     break;
-  case DECL_FIELD_PACK:
-    D = FieldPackDecl::CreateDeserialized(Context, ID, Record.readInt());
+  case DECL_MEMBER_PACK:
+    D = MemberPackDecl::CreateDeserialized(Context, ID, Record.readInt());
     break;
   case DECL_VAR:
     D = VarDecl::CreateDeserialized(Context, ID);

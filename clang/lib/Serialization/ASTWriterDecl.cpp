@@ -113,7 +113,7 @@ namespace clang {
     void VisitUnnamedGlobalConstantDecl(UnnamedGlobalConstantDecl *D);
     void VisitTemplateParamObjectDecl(TemplateParamObjectDecl *D);
     void VisitIndirectFieldDecl(IndirectFieldDecl *D);
-    void VisitFieldPackDecl(FieldPackDecl *D);
+    void VisitMemberPackDecl(MemberPackDecl *D);
     void VisitVarDecl(VarDecl *D);
     void VisitImplicitParamDecl(ImplicitParamDecl *D);
     void VisitParmVarDecl(ParmVarDecl *D);
@@ -1282,13 +1282,13 @@ void ASTDeclWriter::VisitIndirectFieldDecl(IndirectFieldDecl *D) {
   Code = serialization::DECL_INDIRECTFIELD;
 }
 
-void ASTDeclWriter::VisitFieldPackDecl(FieldPackDecl *D) {
+void ASTDeclWriter::VisitMemberPackDecl(MemberPackDecl *D) {
   Record.push_back(D->NumExpansions);
   VisitValueDecl(D);
   Record.AddDeclRef(D->getInstantiatedFromMemberPack());
   for (auto *E : D->expansions())
     Record.AddDeclRef(E);
-  Code = serialization::DECL_FIELD_PACK;
+  Code = serialization::DECL_MEMBER_PACK;
 }
 
 void ASTDeclWriter::VisitVarDecl(VarDecl *D) {
@@ -1361,6 +1361,7 @@ void ASTDeclWriter::VisitVarDecl(VarDecl *D) {
     Record.AddDeclRef(SpecInfo->getInstantiatedFrom());
     Record.push_back(SpecInfo->getTemplateSpecializationKind());
     Record.AddSourceLocation(SpecInfo->getPointOfInstantiation());
+    Record.push_back(D->isMemberPackElement());
   } else {
     Record.push_back(VarNotTemplate);
   }

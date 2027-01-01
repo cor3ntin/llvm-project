@@ -2314,7 +2314,7 @@ DEF_TRAVERSE_DECL(UnresolvedUsingValueDecl, {
 DEF_TRAVERSE_DECL(IndirectFieldDecl, {})
 
 // The expansions are members of the enclosing class, and traversed with it.
-DEF_TRAVERSE_DECL(FieldPackDecl, {})
+DEF_TRAVERSE_DECL(MemberPackDecl, {})
 
 template <typename Derived>
 bool RecursiveASTVisitor<Derived>::TraverseDeclaratorHelper(DeclaratorDecl *D) {

@@ -14269,7 +14269,10 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
       return;
     }
 
-    if (DiagnoseUnexpandedParameterPack(Init, UPPC_Initializer)) {
+    // The packs in the initializer of a static data member pack are expanded
+    // with it.
+    if (!VDecl->isMemberPack() &&
+        DiagnoseUnexpandedParameterPack(Init, UPPC_Initializer)) {
       VDecl->setInvalidDecl();
       return;
     }
@@ -14426,9 +14429,11 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
   // Set context flag for OverflowBehaviorType initialization analysis
   llvm::SaveAndRestore OBTAssignmentContext(InOverflowBehaviorAssignmentContext,
                                             true);
-  ExprResult Result =
-      ActOnFinishFullExpr(Init, VDecl->getLocation(),
-                          /*DiscardedValue*/ false, VDecl->isConstexpr());
+  // Like a template argument, the initializer of a static data member pack
+  // may contain unexpanded packs: they are expanded with the member.
+  ExprResult Result = ActOnFinishFullExpr(
+      Init, VDecl->getLocation(), /*DiscardedValue*/ false,
+      VDecl->isConstexpr(), /*IsTemplateArgument=*/VDecl->isMemberPack());
   if (!Result.isUsable()) {
     VDecl->setInvalidDecl();
     return;

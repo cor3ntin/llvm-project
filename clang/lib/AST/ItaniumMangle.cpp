@@ -1625,13 +1625,20 @@ void CXXNameMangler::mangleUnqualifiedName(
           FD &&
           DeviceKernelAttr::isOpenCLSpelling(FD->getAttr<DeviceKernelAttr>()) &&
           GD.getKernelReferenceKind() == KernelReferenceKind::Stub;
+      unsigned PackIndex;
+      const auto *VD = dyn_cast_if_present<ValueDecl>(ND);
       if (IsDeviceStub)
         mangleDeviceStubName(II);
       else if (IsOCLDeviceStub)
         mangleOCLDeviceStubName(II);
       else if (IsRegCall)
         mangleRegCallName(II);
-      else
+      else if (VD && MemberPackDecl::getPackOfElement(VD, PackIndex)) {
+        // The elements of a member pack share its name; tell them apart by
+        // their position.
+        std::string Name = (II->getName() + "." + Twine(PackIndex)).str();
+        Out << Name.size() << Name;
+      } else
         mangleSourceName(II);
 
       writeAbiTags(ND, AdditionalAbiTags);
@@ -6081,7 +6088,13 @@ recurse:
     auto *PE = cast<PackIndexingExpr>(E);
     NotPrimaryExpr();
     Out << "sy";
-    mangleReferenceToPack(PE->getPackDecl());
+    if (isa_and_present<TemplateTypeParmDecl, NonTypeTemplateParmDecl,
+                        TemplateTemplateParmDecl, ParmVarDecl>(
+            PE->getPackDecl()))
+      mangleReferenceToPack(PE->getPackDecl());
+    else
+      // A member pack is mangled as the expression that names it.
+      mangleExpression(PE->getPackIdExpression());
     mangleExpression(PE->getIndexExpr());
     break;
   }

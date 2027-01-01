@@ -712,7 +712,7 @@ ExprDependence clang::computeDependence(MemberExpr *E) {
   // longer know which of its elements this refers to.
   if (MemberDecl->isMemberPack()) {
     D |= ExprDependence::UnexpandedPack;
-    if (isa<FieldPackDecl>(MemberDecl))
+    if (isa<MemberPackDecl>(MemberDecl))
       D |= ExprDependence::TypeValueInstantiation;
   }
   if (FieldDecl *FD = dyn_cast<FieldDecl>(MemberDecl)) {
@@ -855,6 +855,8 @@ ExprDependence clang::computeDependence(DependentScopeDeclRefExpr *E) {
   D |= toExprDependence(E->getQualifier().getDependence());
   for (const auto &A : E->template_arguments())
     D |= toExprDependence(A.getArgument().getDependence());
+  if (E->isPack())
+    D |= ExprDependence::UnexpandedPack;
   return D;
 }
 
@@ -907,6 +909,8 @@ ExprDependence clang::computeDependence(CXXDependentScopeMemberExpr *E) {
   D |= getDependenceInExpr(E->getMemberNameInfo());
   for (const auto &A : E->template_arguments())
     D |= toExprDependence(A.getArgument().getDependence());
+  if (E->isPack())
+    D |= ExprDependence::UnexpandedPack;
   return D;
 }
 
